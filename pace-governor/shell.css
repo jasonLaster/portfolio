@@ -105,3 +105,9 @@ main.mn > .act > div {
 .log-entry[open] .log-chevron{transform:rotate(90deg)}
 .log-policy{margin-top:24px;max-width:72ch}
 .log-policy summary{cursor:pointer}
+
+/* Weekly quota outlook */
+td.risk{min-width:162px;vertical-align:middle!important}
+.risk .dim{margin-top:4px;font-size:11px;line-height:1.45}
+.badge.warn{color:#c3872a;background:#c3872a15}
+.sp svg{display:block}

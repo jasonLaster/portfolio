@@ -40,7 +40,19 @@ def exercise():
             assert snap["workstreams"][0]["label"] == "Example & test"
             assert snap["milestones"][0]["name"] == "Demo"
             assert "Example &amp; test" in get("/ws-sample.html")
-            assert "Pace report" in get("/report.html")
+            report = get("/report.html")
+            assert "Pace report" in report and "Early depletion risk" in report
+            assert "Auto · 5 min" in report
+            stamp = json.loads(get("/api/pace-time"))["updated"]
+            from unittest.mock import patch
+            with patch.object(server.subprocess, "run") as run:
+                with patch.object(server.time, "time", return_value=stamp + 299):
+                    server.refresh_pace()
+                    run.assert_not_called()
+                with patch.object(server.time, "time", return_value=stamp + 300):
+                    server.refresh_pace()
+                    run.assert_called_once()
+                    assert "report.py" in run.call_args.args[0]
             assert "Changelog" in get("/changelog.html")
         finally:
             http.shutdown()

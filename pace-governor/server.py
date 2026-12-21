@@ -177,10 +177,54 @@ tick();setInterval(tick,20000);
 document.addEventListener('keydown',function(e){if((e.metaKey||e.ctrlKey)&&e.code==='Backslash'){e.preventDefault();var c=document.body.classList.toggle('collapsed');localStorage.setItem('sbc',c?'1':'0')}})})})()</script>"""
     html = html.replace("</head>", f"<style>{css}</style>{js}</head>", 1)
     html = html.replace("<body>", f"<body>{sidebar(path)}<main class=mn>", 1).replace("</body>", "</main></body>", 1)
+    if path == "/report.html":
+        html = html.replace("href='/refresh'", "href='/refresh?pace=1'")
+        html = html.replace("</body>", """<script>
+        (() => {
+          const age = document.querySelector('header .ago');
+          if (!age) return;
+          const updated = Number(age.dataset.ts);
+          const note = document.createElement('span');
+          note.className = 'chip';
+          note.title = 'Refreshes every 5 minutes. Click the update time to refresh now.';
+          age.before(note);
+          async function check() {
+            const stale = Date.now()/1000 - updated > 420;
+            note.textContent = stale ? 'Stale · retrying' : 'Auto · 5 min';
+            note.style.color = stale ? '#d97706' : '';
+            if (document.hidden || document.getSelection().toString()) return;
+            try {
+              const res = await fetch('/api/pace-time', {cache:'no-store'});
+              if (res.ok && Math.floor((await res.json()).updated) > updated) location.reload();
+            } catch { note.textContent = 'Offline'; }
+          }
+          document.addEventListener('visibilitychange', check);
+          setInterval(check, 30000);
+          check();
+        })();
+        </script></body>""", 1)
     if path == "/changelog.html":
         with open(os.path.join(CODE, "changelog.js")) as script:
             html = html.replace("</body>", "<script>" + script.read() + "</script></body>", 1)
     return html
+def pace_time():
+    try: return os.path.getmtime(os.path.join(GOV, "report.html"))
+    except FileNotFoundError: return 0
+
+def refresh_pace(force=False):
+    with LOCK:
+        if force or time.time() - pace_time() >= 300:
+            subprocess.run([sys.executable, "report.py", "6"], cwd=CODE, timeout=120, check=True)
+
+def pace_loop():
+    while True:
+        try:
+            refresh_pace()
+        except (OSError, subprocess.SubprocessError) as exc:
+            print("Pace refresh failed:", exc, flush=True)
+        remaining = pace_time() + 300 - time.time()
+        time.sleep(min(300, remaining) if remaining > 0 else 60)
+
 def regen(full=True):
     if not LOCK.acquire(blocking=False): return False
     try:
@@ -207,6 +251,14 @@ class H(http.server.BaseHTTPRequestHandler):
                 self.send(200, "<!doctype html><meta charset=utf-8><title>Opening Portfolio</title><body style='font:15px -apple-system,sans-serif;background:#16171a;color:#cfd2d8;padding:40px'>Opening in the Portfolio app… <script>setTimeout(()=>window.close(),600)</script>")
             else: self.send(404, "not found")
             return
+        if p == "/api/pace-time":
+            self.send(200, json.dumps({"updated": pace_time()}), "application/json"); return
+        if p == "/refresh" and urllib.parse.urlparse(self.path).query == "pace=1":
+            try: refresh_pace(force=True)
+            except (OSError, subprocess.SubprocessError):
+                self.send(503, "Pace refresh failed. Go back to see the last reading."); return
+            self.send_response(302); self.send_header("Location", "/report.html")
+            self.send_header("Content-Length", "0"); self.end_headers(); return
         if p == "/refresh":
             ok = regen()
             if ok: self.send_response(302); self.send_header("Location", "/"); self.send_header("Content-Length", "0"); self.end_headers()
@@ -221,7 +273,7 @@ class H(http.server.BaseHTTPRequestHandler):
             self.send(200, json.dumps({"ts": last, "workstreams": rows, "milestones": ms}), "application/json"); return
         name = os.path.basename(p)
         if name in ("portfolio.html", "report.html", "changelog.html") or (name.startswith("ws-") and name.endswith(".html")):
-            if stale(): threading.Thread(target=regen, daemon=True).start()
+            if name != "report.html" and stale(): threading.Thread(target=regen, args=(False,), daemon=True).start()
             fn = f"{GOV}/{name}"
             if os.path.exists(fn): self.send(200, wrap(open(fn, errors="ignore").read(), p, os.path.getmtime(fn))); return
         self.send(404, "not found")
@@ -229,4 +281,5 @@ class S(socketserver.ThreadingMixIn, http.server.HTTPServer): daemon_threads = T
 if __name__ == "__main__":
     server = S(("127.0.0.1", int(os.environ.get("PORTFOLIO_PORT", "8765"))), H)
     regen()
+    threading.Thread(target=pace_loop, daemon=True).start()
     server.serve_forever()

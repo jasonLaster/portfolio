@@ -21,6 +21,8 @@ def pt(ts, fmt="%-I:%M %p"): return dt.datetime.fromtimestamp(ts, tz).strftime(f
 def iso(s): return dt.datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp()
 
 # ---------------------------------------------------------------- quotas
+# launchd omits Homebrew, which provides the optional agy quota reader.
+os.environ["PATH"] = os.environ.get("PATH", os.defpath) + ":/opt/homebrew/bin:/usr/local/bin"
 subprocess.run([sys.executable, str(CODE / "pace.py")], capture_output=True, timeout=120, check=True)
 hist = [json.loads(l) for l in open(f"{GOV}/history.jsonl") if l.strip()]
 cur = hist[-1]
@@ -184,7 +186,7 @@ def series(pk, g=None, step=3600, n=HOURS, end=NOW):
     return [x * coef[pk] * (3600 / step) for x in arr]   # %/h
 
 # ---------------------------------------------------------------- top table
-def spark(vals, budget, w=440, h=44, step=900):
+def spark(vals, budget, w=300, h=44, step=900):
     """Burn over the window (% of weekly quota per hour, 45-min smoothing). Dashed = budget. Hover a slice for its value."""
     if not vals or max(vals) == 0 and budget == 0: return ""
     top = max(max(vals), budget * 1.6, 1e-6)
@@ -200,7 +202,7 @@ def spark(vals, budget, w=440, h=44, step=900):
             f"<polyline points='{pts}' fill='none' stroke='{col}' stroke-width='2'/>"
             f"<circle cx='{xs(n - 1):.1f}' cy='{ys(vals[-1]):.1f}' r='3' fill='{col}'/>{tips}</svg>")
 
-def spark_budget(q, pk, w=440, h=44):
+def spark_budget(q, pk, w=300, h=44):
     """Quota left (%) since the first reading (the x-axis spans the readings, not the whole window). Dashed = the path we could take from the first reading and still land on the reserve at reset
     (slope = (left - reserve) / hours to reset). Line below dashed = ahead of budget (spending too fast)."""
     pts = [x for x in q["pts"] if x[0] >= START] or q["pts"][-2:]
@@ -224,6 +226,9 @@ FULLM = {"Son5.5": "Claude Sonnet 5.5", "Opus5.5": "Claude Opus 5.5", "Haiku5.5"
 def model_title(txt):
     parts = re.split(r"[/·]", txt)
     return "; ".join(f"{x} = {FULLM[x]}" for x in parts if x in FULLM)
+def duration(h):
+    return dur(h) if h >= 1 else f"{max(1, round(h*60))} min"
+
 def dur(h):
     d = int(h // 24); hh = int(round(h - d * 24))
     if hh == 24: d, hh = d + 1, 0
@@ -234,7 +239,9 @@ def fmt(v, d=2): return "–" if v is None else f"{v:.{d}f}"
 top_rows, notes = [], []
 est_last = {}
 for p in ("claude_code", "codex", "gemini", "claude_gpt_agy"):
-    if p not in Q: continue
+    if p not in Q:
+        top_rows.append(f"<tr><td><b>{NAMES[p]}</b></td><td colspan='6' class='dim'>Quota unavailable · risk unknown</td></tr>")
+        continue
     q = Q[p]
     s15 = series(p, None, step=900, n=int(HOURS * 4))               # %/h in 15-min slices
     # smooth: trailing 45 min
@@ -245,28 +252,41 @@ for p in ("claude_code", "codex", "gemini", "claude_gpt_agy"):
     idle = p in ("gemini", "claude_gpt_agy") and sum(m["now"] for (g, pk), m in meta.items() if pk == p) == 0
     now = 0.0 if idle else (mb if mb is not None else est_now)
     idx = now / q["budget"] if q["budget"] > 0 else None
-    if idle:
-        used = Q[p]["pts"][0][1] - Q[p]["pts"][-1][1] if len(Q[p]["pts"]) > 1 else 0
-        verdict, cls = "idle", "under"
-    elif idx is None: verdict, cls = "no budget left", "bad"
-    elif idx > 1.2:
-        left_h = q["left"] / now if now > 0 else 0
-        verdict, cls = f"{left_h:.0f}h / {max(q['H'] - left_h, 0):.0f}h", "bad"
-    elif idx >= 0.8: verdict, cls = "on pace", "ok"
-    else:
-        run = [m["now"] for (g, pk), m in meta.items() if pk == p]
-        thr_avg = sum(1 for (g, pk), m in meta.items() if pk == p for _ in m["threads"]) or 1
-        per_thread = max(sum(series(p)) / HOURS / max(sum(1 for _ in range(1)) * thr_avg / 3, 1), 1e-6)
-        room = (q["budget"] - now)
-        verdict, cls = f"+{room:.2f} %/h room", "under"
-    src = "idle" if idle else "trend" if mb is not None else "est."
-    srcname = {"idle": "idle: no thread is running on it", "trend": "measured: trend line through the quota readings of the last hour", "est.": "estimated from tokens in the last hour"}[src]
-    tip = (f"Idle now. {Q[p]['pts'][0][1] - Q[p]['pts'][-1][1]:.1f} pts used since {pt(Q[p]['pts'][0][0])}" if idle else "Hours until the quota is empty at this burn / how many hours before the reset that is")
+    meter = measured_burn(p)
+    source = "idle" if idle else "meter" if mb is not None else "estimate"
+    sample = cur[p].get("as_of", cur["t"])
+    if isinstance(sample, str): sample = iso(sample)
+    stale = NOW - (sample or cur["t"]) > 1800 or q["reset"] <= NOW
+    cls, verdict, detail = "ok", "On track", "Reserve intact"
+    if stale:
+        cls, verdict, detail = "idle", "Unknown", "Reading out of date"
+    elif q["left"] <= 0:
+        cls, verdict, detail = "bad", "Exhausted", "Wait for reset"
+    elif q["budget"] <= 0:
+        cls, verdict, detail = "bad", "At reserve", "Pause new work"
+    elif idle:
+        cls, verdict, detail = "idle", "Idle", "No active threads"
+    elif now == 0 and meter is None:
+        cls, verdict, detail = "idle", "Unknown", "Waiting for readings"
+    elif now * q["H"] > q["left"]:
+        empty = q["left"] / now
+        gap = q["H"] - empty
+        cls, verdict = "bad", "High risk"
+        detail = f"Empty in {duration(empty)} · {duration(gap)} early"
+    elif now > q["budget"]:
+        cls, verdict, detail = "warn", "Reserve at risk", "Lasts to reset"
+    elif meter is not None and meter > q["budget"]:
+        cls, verdict, detail = "warn", "Watch", "Meter above budget"
+    if not stale and idx and idx > 1 and q["left"] > 0:
+        detail += f"<br>Cut burn by ~{100 * (1 - 1/idx):.0f}%"
+    if meter is not None and not idle and mb is None and not stale:
+        source += f" · meter {max(0.0, meter):.2f}"
+    risk = f"<span class='badge {cls}'>{verdict}</span><div class='dim'>{detail}</div>"
     top_rows.append(f"<tr><td><b>{NAMES[p]}</b></td><td title='Share of the weekly quota still unused'>{q['left']:.0f}%</td>"
                     f"<td class='nw' title='Quota resets {pt(q['reset'], '%a %-d %b %-I:%M %p')}'>{dur(q['H'])}</td>"
                     f"<td class='{cls} num' title='Burn now divided by budget. 1.0x = exactly on budget'>{fmt(idx,1)}×</td>"
-                    f"<td class='nw' title='Burn now / budget, in % of the weekly quota per hour. Budget = the burn that leaves {RES[p]}% at reset. Burn is {srcname}'>{fmt(now)} <span class='dim'>/ {fmt(q['budget'])}</span></td>"
-                    f"<td><span class='sp sp-burn'>{spark(sm, q['budget'])}</span><span class='sp sp-bud' style='display:none'>{spark_budget(q, p)}</span></td><td title='{tip}'>{'' if idle else f"<span class='badge {cls}'>{verdict}</span>"}</td></tr>")
+                    f"<td class='nw' title='Burn now / budget, in % of the weekly quota per hour. Budget = the burn that leaves {RES[p]}% at reset. Burn is {source}'>{fmt(now)} <span class='dim'>/ {fmt(max(0, q['budget']))}</span><div class='dim'>{source}</div></td>"
+                    f"<td><span class='sp sp-burn'>{spark(sm, q['budget'])}</span><span class='sp sp-bud' style='display:none'>{spark_budget(q, p)}</span></td><td class='risk'>{risk}</td></tr>")
 
 # ---------------------------------------------------------------- work table
 rows = []
@@ -398,9 +418,10 @@ td.paused-x.x-red{{color:#d99a9a;font-weight:600}} td.paused-x.x-green{{color:#9
 <div class='sub'>{pt(NOW, '%a %-d %b, %-I:%M %p')} · last {HOURS} h · estimates</div>
 
 <h2>1. Are we on budget?</h2>
-<table><tr><th>Provider</th><th title='Quota still unused this week'>Left</th><th title='Time until the weekly quota resets'>Resets in</th><th class='num' title='Burn now ÷ budget. 1.0× = on budget, 2× = twice too fast'>× budget</th><th class='nw' title='Percent of the weekly quota used per hour now, then the budget that would exactly last until reset'>Burn / budget %/h</th><th title='Click to switch. Burn: %/h, above the dashed line = faster than budget. Budget: quota left, below the dashed path = overspending. Hover the line for each reading'><button id='spt' type='button' style='font:inherit;cursor:pointer'>Burn</button>, last {HOURS} h <span class='dim' id='spn'>(dashed = budget)</span></th><th title='Hours until empty / how many hours before the reset that is'>Empty in / before reset</th></tr>
+<table><tr><th>Provider</th><th title='Quota still unused this week'>Left</th><th title='Time until the weekly quota resets'>Resets in</th><th class='num' title='Burn now ÷ budget. 1.0× = on budget, 2× = twice too fast'>× budget</th><th class='nw' title='Percent of the weekly quota used per hour now, then the budget that would exactly last until reset'>Burn / budget %/h</th><th title='Click to switch. Burn: %/h, above the dashed line = faster than budget. Budget: quota left, below the dashed path = overspending. Hover the line for each reading'><button id='spt' type='button' style='font:inherit;cursor:pointer'>Burn</button>, last {HOURS} h <span class='dim' id='spn'>(dashed = budget)</span></th><th>Early depletion risk</th></tr>
 {''.join(top_rows)}</table>
-<p class='sub'><b>Budget</b> = the burn that leaves just the reserve at reset ((left − reserve) ÷ hours to reset). <b>1.0× = on budget, 2× = twice too fast, 0.5× = using half of what we could.</b> The dashed line on each chart is 1.0×: above it we run dry early. The badge reads <b>hours until empty / hours before the reset</b> (e.g. 55h / 102h).</p>
+<p class='sub'><b>If this pace continues</b>, high risk means the weekly quota runs out before reset. The suggested cut brings hourly use back to budget with the reserve intact. It is a target, not a throttle already applied.</p>
+<p class='sub'>Burn and budget are weekly quota points per hour. The meter tracks recent quota readings and may lag the last hour’s token estimate. The dashed line marks the budget.</p>
 
 <h2>2. What is using it? Share of each provider's weekly quota, per hour</h2>
 <table><tr><th></th><th>Work</th><th>Provider</th><th title='Son = Sonnet, Neon = Gemini 4 Neon, Astra = Codex gpt-6.3-astra. Effort: L/M/H'>Model·effort</th><th class='num' title='Percent of that provider weekly quota used in the last hour (estimate)'>Last hr %/h</th><th class='num' title='Same, averaged over the window'>{HOURS}-h avg %/h</th><th class='num' title='This row alone ÷ that provider budget from table 1'>× that provider's budget</th><th>Per hour</th></tr>
@@ -412,5 +433,9 @@ td.paused-x.x-red{{color:#d99a9a;font-weight:600}} td.paused-x.x-green{{color:#9
 <script>document.querySelectorAll('tr.grp.exp').forEach(function(r){{r.addEventListener('click',function(){{var o=r.classList.toggle('open');document.querySelectorAll('tr.sub[data-p="'+r.dataset.g+'"]').forEach(function(x){{x.classList.toggle('show',o)}})}})}})</script>
 <script>(function(){{var b=document.getElementById('spt'),n=document.getElementById('spn'),m=0;if(!b)return;b.addEventListener('click',function(){{m=1-m;b.textContent=m?'Budget':'Burn';n.textContent=m?'(line = quota left; dashed = budget path)':'(dashed = budget)';document.querySelectorAll('.sp-burn').forEach(function(x){{x.style.display=m?'none':''}});document.querySelectorAll('.sp-bud').forEach(function(x){{x.style.display=m?'':'none'}})}})}})()</script>
 </body></html>"""
-open(f"{GOV}/report.html", "w").write(doc)
+# Publish a complete report even when readers refresh mid-write.
+tmp = f"{GOV}/report.{os.getpid()}.tmp"
+with open(tmp, "w") as out:
+    out.write(doc)
+os.replace(tmp, f"{GOV}/report.html")
 print(f"{GOV}/report.html", len(doc), {p: round(coef[p], 8) for p in coef})
