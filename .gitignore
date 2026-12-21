@@ -1,0 +1,17 @@
+*
+!*/
+!.gitignore
+!README.md
+!/portfolio-app/main.js
+!/portfolio-app/package.json
+!/portfolio-app/package-lock.json
+!/portfolio-app/icon.png
+!/portfolio-app/icon.icns
+!/portfolio-app/url.plist
+!/pace-governor/*.py
+!/pace-governor/shell.css
+!/iconwork/gen.js
+!/iconwork/shoot.js
+node_modules/
+dist/
+__pycache__/

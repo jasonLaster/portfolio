@@ -1,0 +1,229 @@
+#!/usr/bin/env python3
+"""Local portfolio app: http://127.0.0.1:8765  (stdlib only, localhost only).
+Serves local reports and the SQLite snapshot API.
+and /refresh to regenerate. Pages older than 10 minutes regenerate in the background when requested."""
+import re, http.server, socketserver, os, subprocess, json, sqlite3, time, threading, urllib.parse
+from storage import GOV, CODE, DB, config
+import sys, html as markup
+LOCK = threading.Lock()
+LOGO = "<svg viewBox='-14.7 -14.7 29.3 29.3'><polygon points='3.98,-2.30 3.98,2.30 0.00,4.60 -3.98,2.30 -3.98,-2.30 -0.00,-4.60' fill='currentColor' opacity='.95' stroke-linejoin='round'/><polygon points='13.05,-2.30 13.05,2.30 9.07,4.60 5.08,2.30 5.08,-2.30 9.07,-4.60' fill='currentColor' opacity='.62' stroke-linejoin='round'/><polygon points='8.52,5.55 8.52,10.15 4.53,12.45 0.55,10.15 0.55,5.55 4.53,3.25' fill='currentColor' opacity='.4' stroke-linejoin='round'/><polygon points='-0.55,5.55 -0.55,10.15 -4.53,12.45 -8.52,10.15 -8.52,5.55 -4.53,3.25' fill='currentColor' opacity='.24' stroke-linejoin='round'/><polygon points='-5.08,-2.30 -5.08,2.30 -9.07,4.60 -13.05,2.30 -13.05,-2.30 -9.07,-4.60' fill='none' stroke='currentColor' stroke-opacity='.3' stroke-width='.9' stroke-linejoin='round'/><polygon points='-0.55,-10.15 -0.55,-5.55 -4.53,-3.25 -8.52,-5.55 -8.52,-10.15 -4.53,-12.45' fill='none' stroke='currentColor' stroke-opacity='.3' stroke-width='.9' stroke-linejoin='round'/><polygon points='8.52,-10.15 8.52,-5.55 4.53,-3.25 0.55,-5.55 0.55,-10.15 4.53,-12.45' fill='none' stroke='currentColor' stroke-opacity='.3' stroke-width='.9' stroke-linejoin='round'/></svg>"
+def dot(state):
+    c = {"run":"#4cb782","idle":"#8a8f98","stall":"#eb5757","done":"#5e6ad2"}.get(state, "#8a8f98")
+    if state == "run": return f"<svg class=dot viewBox='0 0 12 12'><circle cx='6' cy='6' r='5' fill='none' stroke='{c}' stroke-width='1.5'/><circle cx='6' cy='6' r='2.5' fill='{c}'/></svg>"
+    if state == "done": return f"<svg class=dot viewBox='0 0 12 12'><circle cx='6' cy='6' r='5.5' fill='{c}'/><path d='M3.5 6.2l1.8 1.8 3.3-3.6' stroke='#fff' stroke-width='1.3' fill='none'/></svg>"
+    if state == "snooze": return f"<svg class=dot viewBox='0 0 12 12'><path d='M8.6 7.6A4 4 0 0 1 4.4 3.4a4 4 0 1 0 4.2 4.2z' fill='#8a8f98'/></svg>"
+    if state == "stall": return f"<svg class=dot viewBox='0 0 12 12'><circle cx='6' cy='6' r='5' fill='none' stroke='{c}' stroke-width='1.5'/><path d='M6 3.3v3.2M6 8.3v.3' stroke='{c}' stroke-width='1.4'/></svg>"
+    return f"<svg class=dot viewBox='0 0 12 12'><circle cx='6' cy='6' r='5' fill='none' stroke='{c}' stroke-width='1.5' stroke-dasharray='2 2'/></svg>"
+def sidebar(path):
+    settings = config()
+    manager = ""
+    if settings.get("managerThread") and settings.get("env"):
+        target = "/".join(urllib.parse.quote(settings[k], safe="") for k in ("env","managerThread"))
+        manager = f"<a class='it' href='t3code://threads/{target}'>Ask the manager ↗</a>"
+    SHORT = {w["id"]: markup.escape(w.get("short",w["name"])) for w in settings["workstreams"]}
+    try:
+        c = sqlite3.connect(f"file:{DB}?mode=ro", uri=True); last = c.execute("select max(ts) from snapshots").fetchone()[0]
+        rows = c.execute("select ws, priority, state from snapshots where ts=? order by priority", (last,)).fetchall()
+    except Exception: rows = []
+    it = lambda href, label, n, st, on: f"<a class='it{' on' if on else ''}' href='{href}'>{dot(st) if st else ''}<span class=grow>{label}</span><span class=n>{n}</span></a>"
+    ws = "".join(it(f"/ws-{w}.html", SHORT.get(w, w), p, st, path == f"/ws-{w}.html") for w, p, st in rows if w in SHORT)
+    return f"<nav class=sb><div class=navbtns><button onclick='history.back()' title='Back'>←</button><button onclick='history.forward()' title='Forward'>→</button></div><a class=brand href='/'>{LOGO}Portfolio</a><h6>Views</h6>{it('/', 'Overview', '', None, path in ('/', '/portfolio.html'))}{it('/report.html', 'Quota & pace', '', None, path == '/report.html')}{it('/changelog.html', 'Changelog', '', None, path == '/changelog.html')}<h6>Workstreams</h6>{ws}<div class=grow></div>{manager}<div class=foot><span class=ago data-ts='{int(last or time.time())}'>Updated …</span> · <a href='/refresh' style='color:inherit'>Refresh</a></div></nav>"
+CSS = open(os.path.join(CODE, "shell.css")).read() if os.path.exists(os.path.join(CODE, "shell.css")) else ""
+
+import re, datetime
+try: from zoneinfo import ZoneInfo
+except Exception: ZoneInfo = None
+def _chip(txt, extra="", title=""):
+    t = f" title='{title}'" if title else ""
+    return f"<span class='chip{(' ' + extra) if extra else ''}'{t}>{txt}</span>"
+def rehead(html, mtime):
+    """One consistent single-row header: title, compact chips, relative 'updated' time, icon-only links. Display only; page generators are untouched."""
+    ago = f"<a class='chip ago' href='/refresh' title='Refresh now' data-ts='{int(mtime)}'>Updated …</a>"
+    m = re.search(r"<header class='wsh'>.*?</header>", html, re.S)
+    if m:  # workstream page
+        h = m.group(0)
+        title = re.search(r"<h1>(.*?)</h1>", h, re.S).group(1)
+        chips = []
+        for cls, attrs, body in re.findall(r"<span class='chip([^']*)'([^>]*)>(.*?)</span>", h, re.S):
+            if "dim" in cls: continue  # absolute time chip, replaced by the relative one
+            mm = re.match(r"Priority (\d+)(.*)", body)
+            if mm: chips.append(_chip(f"P{mm.group(1)}", "", "Priority " + mm.group(1) + (" (set by you)" if "set by you" in mm.group(2) else " (inferred, awaiting owner)"))); continue
+            mm = re.match(r"Report L(\d)\s*·\s*(.*)", body)
+            if mm: chips.append(_chip(f"L{mm.group(1)} {mm.group(2)}", "", "Report completeness")); continue
+            mm = re.match(r"(\d+) agent-h this week · ([\d.]+) today", body)
+            if mm: chips.append(_chip(f"{mm.group(1)} h wk · {mm.group(2)} today", "", "Agent-hours this week · today")); continue
+            mm = re.match(r"(\d+/\d+) done · ~(.*) left", body)
+            if mm: chips.append(_chip(f"{mm.group(1)} · ~{mm.group(2)} left", "", "Milestones done · estimated time left")); continue
+            chips.append(f"<span class='chip'{attrs}>{body}</span>")
+        btns = "".join(f"<a class='btn ico{' pri' if i == 0 else ''}' href='{href}' title='{re.sub(r'^Open ', '', re.sub(r' ↗$', '', label)).strip()}'>↗</a>" for i, (href, label) in enumerate(re.findall(r"<a class='btn[^']*' href='([^']*)'[^>]*>(.*?)</a>", h, re.S)))
+        new = f"<header class='wsh'><div class='wsh-row'><h1>{title}</h1><div class='wsh-chips'>{''.join(chips)}</div><span class='grow'></span>{ago}<div class='wsh-btns'>{btns}</div></div></header>"
+        return html.replace(h, new, 1)
+    m = re.search(r"<h1>(Overview|Pace report)</h1>\s*<div class='sub'>(.*?)</div>", html, re.S)
+    if m:
+        chips = []
+        sub = m.group(2)
+        pa = re.search(r"priorities as of ([\d-]+ [\d:]+ [AP]M) PT", sub)
+        if pa and ZoneInfo:
+            try:
+                d = datetime.datetime.strptime(pa.group(1), "%Y-%m-%d %I:%M %p").replace(tzinfo=ZoneInfo("America/Los_Angeles"))
+                chips.append(f"<span class='chip ago-pri' data-ts='{int(d.timestamp())}' data-pre='Priorities set ' title='Top three set by you'></span>")
+            except Exception: pass
+        for part in sub.split("·")[1:] if m.group(1) == "Pace report" else []:
+            chips.append(_chip(part.strip()))
+        if m.group(1) == "Overview": chips.append(_chip("Quota and pace →").replace("<span", "<a href='report.html'").replace("</span>", "</a>"))
+        new = f"<header class='wsh'><div class='wsh-row'><h1>{m.group(1)}</h1><div class='wsh-chips'>{''.join(chips)}</div><span class='grow'></span>{ago}</div></header>"
+        return html.replace(m.group(0), new, 1)
+    return html
+
+def snap_rows():
+    try:
+        c = sqlite3.connect(f"file:{DB}?mode=ro", uri=True); c.row_factory = sqlite3.Row
+        last = c.execute("select max(ts) from snapshots").fetchone()[0]
+        return {r["ws"]: dict(r) for r in c.execute("select * from snapshots where ts=?", (last,))}
+    except Exception: return {}
+def _esc(t): return t.replace("&", "&amp;").replace("<", "&lt;")
+def questions(rows, names):
+    """Display-layer suggestions from the live snapshot. Each: id, question, context, my take."""
+    qs = []; by = sorted(rows.values(), key=lambda r: r["priority"])
+    for r in by:
+        n = names.get(r["ws"], r["ws"])
+        higher = [x for x in by if x["priority"] < r["priority"]]
+        if r["running"] > 0 and r["priority"] > 3 and not any(x["running"] > 0 for x in higher):
+            qs.append((f"promote:{r['ws']}", f"Lift {n} (P{r['priority']}) to the top for now?",
+                f"It is the only workstream running: {r['running']} running, {r['open_threads']} open threads. All {len(higher)} higher-priority streams are idle.",
+                "Yes, short term. Show it first while it is the only live work, keep the standing priority at P%d, and let the list fall back to priority order as soon as a higher stream starts." % r["priority"]))
+        if r["state"] == "stall":
+            qs.append((f"stall:{r['ws']}", f"{n}: resume or close the quiet threads?",
+                f"{r['open_threads']} open threads have gone quiet and nothing ran in the last 24 h.",
+                "Close them unless a result is due this week. Idle open threads still look like work on this board and hide what is really running."))
+        if r["priority"] <= 3 and r["running"] == 0 and r["state"] != "done" and r.get("eta_hours") and r["eta_hours"] <= 4:
+            qs.append((f"nudge:{r['ws']}", f"Start the next milestone on {n} (P{r['priority']})?",
+                f"Nothing is running, and the manager estimates about {r['eta_hours']:.0f} h of work left ({r['done']}/{r['total']} done).",
+                "Yes. It is a top-three stream and close to done, so finishing it is the cheapest win on the board."))
+    order = {"promote": 0, "stall": 1, "nudge": 2}
+    qs.sort(key=lambda q: order[q[0].split(":")[0]])
+    return qs[:3]
+def reshape_overview(html):
+    rows = snap_rows()
+    g0 = re.search(r"<h2>Governor's read[^<]*</h2>", html); s1 = re.search(r"<h2>1\.[^<]*</h2>", html)
+    if not (g0 and s1) or not rows: return html
+    g_end = re.search(r"<h2>3\.", html)
+    gov_block = html[g0.start():g_end.start()] if g_end else ""
+    # the governor block sits inside 2..3, after progress detail: cut it out
+    html = html.replace(gov_block, "", 1)
+    # reorder workstream rows: running first, then standing priority
+    t0 = html.index("<table>", html.index(s1.group(0))); t1 = html.index("</table>", t0)
+    tbl = html[t0:t1]; head_end = tbl.index("</tr>") + 5
+    rws = re.findall(r"<tr>.*?</tr>", tbl[head_end:], re.S)
+    names = {}
+    def key(rw):
+        m = re.search(r"href='ws-([a-z]+)\.html'>(.*?)</a>", rw)
+        if m: names[m.group(1)] = re.sub(r"<.*?>", "", m.group(2)).replace("&amp;", "&")
+        r = rows.get(m.group(1)) if m else None
+        return (-(r["running"] if r else 0), r["priority"] if r else 99)
+    srt = sorted(rws, key=key)
+    def decorate(rw):
+        m = re.search(r"href='ws-([a-z]+)\.html'", rw); r = rows.get(m.group(1)) if m else None
+        if not r: return rw
+        if r["running"]:
+            rw = re.sub(r"(<div class='dim' style='font-size:11px;color:inherit'>).*?(</div>)", lambda mm: mm.group(1) + f"{r['running']} running · {r['open_threads']} open" + mm.group(2), rw, 1, flags=re.S)
+        elif r["open_threads"]:
+            rw = re.sub(r"(<div class='dim' style='font-size:11px;color:inherit'>.*?)(</div>)", lambda mm: mm.group(1) + f" · {r['open_threads']} open" + mm.group(2), rw, 1, flags=re.S)
+        if r["running"] and r["priority"] > 3: rw = rw.replace("<td class='num'><b>", "<td class='num lifted'><b>", 1)
+        return rw
+    tbl2 = tbl[:head_end].replace("<th class='num'>Priority</th>", "<th class='num' title='Standing priority, set by you. The list shows running work first.'>Standing priority</th>") + "".join(decorate(x) for x in srt)
+    html = html[:t0] + tbl2 + html[t1:]
+    # governor cards -> readable blocks
+    cards = re.findall(r"<div class='card'>(.*?)</div>", gov_block, re.S)
+    upd = re.search(r"updated ([\d:]+ [AP]M) PT", gov_block); gts = ""
+    if upd and ZoneInfo:
+        try:
+            now = datetime.datetime.now(ZoneInfo("America/Los_Angeles")); t = datetime.datetime.strptime(upd.group(1), "%I:%M %p")
+            d = now.replace(hour=t.hour, minute=t.minute, second=0, microsecond=0)
+            if d > now: d -= datetime.timedelta(days=1)
+            gts = f" <span class='ago-pri' data-ts='{int(d.timestamp())}' data-pre='updated ' style='font-weight:400;text-transform:none;letter-spacing:0'></span>"
+        except Exception: pass
+    def first(t):
+        m = re.match(r"(.+?[.!?])(\s+.*)?$", t.strip(), re.S)
+        return (m.group(1), (m.group(2) or "").strip()) if m else (t, "")
+    items = ""
+    for qid, q, ctx, take in questions(rows, names):
+        items += f"<li class='sg'><div class='t'>{_esc(q)}</div><div class='w'>{_esc(ctx)}</div><div class='s'><b>Suggest</b> {_esc(take)}</div></li>"
+    for c in cards:
+        m = re.match(r"\s*<b>(.*?)</b>\s*(.*)", c, re.S)
+        t, b = (m.group(1).rstrip("."), m.group(2)) if m else ("", c)
+        one, rest = first(b)
+        more = f"<details><summary>More</summary>{rest}</details>" if rest else ""
+        items += f"<li><div class='t'>{t}</div><div class='w'>{one}</div>{more}</li>"
+    top = f"<h2>Governor's read{gts}</h2><ul class='read2'>{items}</ul>"
+    html = html.replace(s1.group(0), "<h2>Workstreams</h2>", 1)
+    t1 = html.index("</table>", html.index("<h2>Workstreams</h2>")) + 8
+    html = html[:t1] + top + html[t1:]
+    html = re.sub(r"<h2>2\. ", "<h2>", html); html = re.sub(r"<h2>3\. ", "<h2>", html); html = re.sub(r"<h2>4\. ", "<h2>", html)
+    return html
+def wrap(html, path, mtime=None):
+    html = rehead(html, mtime or time.time())
+    if path in ('/', '/portfolio.html', ''): html = reshape_overview(html)
+    css = open(os.path.join(CODE, "shell.css")).read()
+    js = """<script>(function(){var d=document.documentElement;if(navigator.userAgent.includes('Electron'))d.classList.add('electron');
+var w=parseInt(localStorage.getItem('sbw')||'232',10);function set(v){w=Math.max(232,Math.min(420,v));d.style.setProperty('--sbw',w+'px');localStorage.setItem('sbw',w)}set(w);
+if(localStorage.getItem('sbc')==='1')document.addEventListener('DOMContentLoaded',function(){document.body.classList.add('collapsed')});
+document.addEventListener('DOMContentLoaded',function(){var r=document.createElement('div');r.className='rsz';r.title='Drag to resize, double-click to reset';document.body.appendChild(r);
+r.addEventListener('mousedown',function(e){e.preventDefault();r.classList.add('drag');var mv=function(ev){set(ev.clientX)};var up=function(){r.classList.remove('drag');document.removeEventListener('mousemove',mv);document.removeEventListener('mouseup',up)};document.addEventListener('mousemove',mv);document.addEventListener('mouseup',up)});
+r.addEventListener('dblclick',function(){set(232)});
+function rel(t){var s=Math.max(0,Date.now()/1000-t);if(s<45)return 'just now';var m=Math.round(s/60);if(m<60)return m+' min ago';var h=Math.round(s/3600);if(h<24)return h+(h==1?' hour ago':' hours ago');var d=Math.round(s/86400);return d+(d==1?' day ago':' days ago')}
+function tick(){document.querySelectorAll('.ago').forEach(function(e){e.textContent='Updated '+rel(+e.dataset.ts)});document.querySelectorAll('.ago-pri').forEach(function(e){e.textContent=(e.dataset.pre||'')+rel(+e.dataset.ts)})}
+tick();setInterval(tick,20000);
+document.addEventListener('keydown',function(e){if((e.metaKey||e.ctrlKey)&&e.code==='Backslash'){e.preventDefault();var c=document.body.classList.toggle('collapsed');localStorage.setItem('sbc',c?'1':'0')}})})})()</script>"""
+    html = html.replace("</head>", f"<style>{css}</style>{js}</head>", 1)
+    html = html.replace("<body>", f"<body>{sidebar(path)}<main class=mn>", 1).replace("</body>", "</main></body>", 1)
+    return html
+def regen(full=True):
+    if not LOCK.acquire(blocking=False): return False
+    try:
+        if full: subprocess.run([sys.executable, "report.py", "6"], cwd=CODE, timeout=120, check=True)
+        subprocess.run([sys.executable, "portfolio.py"], cwd=CODE, timeout=180, check=True)
+    finally: LOCK.release()
+    return True
+def stale():
+    try: return time.time() - os.path.getmtime(f"{GOV}/portfolio.html") > 600
+    except OSError: return True
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def send(self, code, body, ctype="text/html; charset=utf-8"):
+        b = body if isinstance(body, bytes) else body.encode()
+        self.send_response(code); self.send_header("Content-Type", ctype); self.send_header("Content-Length", str(len(b))); self.send_header("Cache-Control", "no-store"); self.end_headers(); self.wfile.write(b)
+    def do_GET(self):
+        p = urllib.parse.urlparse(self.path).path
+        if p in ("/", ""): p = "/portfolio.html"
+        if p.startswith("/open/"):
+            # http link -> hand off to the Portfolio app (chat clients only linkify http)
+            tgt = p[len("/open/"):].strip("/")
+            if re.fullmatch(r"(ws/[a-z0-9-]+|)", tgt):
+                subprocess.Popen(["open", "portfolio://" + tgt])
+                self.send(200, "<!doctype html><meta charset=utf-8><title>Opening Portfolio</title><body style='font:15px -apple-system,sans-serif;background:#16171a;color:#cfd2d8;padding:40px'>Opening in the Portfolio app… <script>setTimeout(()=>window.close(),600)</script>")
+            else: self.send(404, "not found")
+            return
+        if p == "/refresh":
+            ok = regen()
+            if ok: self.send_response(302); self.send_header("Location", "/"); self.send_header("Content-Length", "0"); self.end_headers()
+            else: self.send(409, "refresh already running")
+            return
+        if p == "/api/snapshot":
+            c = sqlite3.connect(f"file:{DB}?mode=ro", uri=True); c.row_factory = sqlite3.Row
+            last = c.execute("select max(ts) from snapshots").fetchone()[0]
+            labels = {w["id"]: w.get("short", w["name"]) for w in config()["workstreams"]}
+            rows = [dict(r, label=labels[r["ws"]]) for r in c.execute("select * from snapshots where ts=? order by priority", (last,)) if r["ws"] in labels]
+            ms = [dict(r) for r in c.execute("select * from milestones")]
+            self.send(200, json.dumps({"ts": last, "workstreams": rows, "milestones": ms}), "application/json"); return
+        name = os.path.basename(p)
+        if name in ("portfolio.html", "report.html", "changelog.html") or (name.startswith("ws-") and name.endswith(".html")):
+            if stale(): threading.Thread(target=regen, daemon=True).start()
+            fn = f"{GOV}/{name}"
+            if os.path.exists(fn): self.send(200, wrap(open(fn, errors="ignore").read(), p, os.path.getmtime(fn))); return
+        self.send(404, "not found")
+class S(socketserver.ThreadingMixIn, http.server.HTTPServer): daemon_threads = True; allow_reuse_address = True
+if __name__ == "__main__":
+    server = S(("127.0.0.1", int(os.environ.get("PORTFOLIO_PORT", "8765"))), H)
+    regen()
+    server.serve_forever()
