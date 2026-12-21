@@ -177,6 +177,9 @@ tick();setInterval(tick,20000);
 document.addEventListener('keydown',function(e){if((e.metaKey||e.ctrlKey)&&e.code==='Backslash'){e.preventDefault();var c=document.body.classList.toggle('collapsed');localStorage.setItem('sbc',c?'1':'0')}})})})()</script>"""
     html = html.replace("</head>", f"<style>{css}</style>{js}</head>", 1)
     html = html.replace("<body>", f"<body>{sidebar(path)}<main class=mn>", 1).replace("</body>", "</main></body>", 1)
+    if path == "/changelog.html":
+        with open(os.path.join(CODE, "changelog.js")) as script:
+            html = html.replace("</body>", "<script>" + script.read() + "</script></body>", 1)
     return html
 def regen(full=True):
     if not LOCK.acquire(blocking=False): return False

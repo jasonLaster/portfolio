@@ -15,3 +15,4 @@
 node_modules/
 dist/
 __pycache__/
+!/pace-governor/changelog.js
