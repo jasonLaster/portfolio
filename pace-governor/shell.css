@@ -72,3 +72,11 @@ td.lifted b::after{content:" ↑";color:var(--acc);font-weight:400}
 .read2 li.sg{border-left:2px solid var(--acc);padding-left:12px}
 
 td div.dim[style*='font-size:11px']{white-space:nowrap}
+
+/* Limit reading width independently of the report's tables and charts. */
+main.mn > :is(p, ul, ol, blockquote, .card, .dim),
+main.mn > div:not([class]) > div,
+main.mn > .act > div {
+  max-inline-size: 72ch;
+  overflow-wrap: anywhere;
+}
