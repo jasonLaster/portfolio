@@ -1,1 +1,14 @@
-{"private":true,"type":"module","dependencies":{"convex":"^1.52.0"},"devDependencies":{"playwright":"^1.66.1"}}
+{
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "convex": "^1.52.0"
+  },
+  "devDependencies": {
+    "convex-test": "0.0.76",
+    "playwright": "^1.66.1"
+  },
+  "scripts": {
+    "test:writers": "node --test rehearsal.mjs"
+  }
+}
