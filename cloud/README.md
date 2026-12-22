@@ -131,3 +131,34 @@ The test selects two free IPv4 loopback ports. It creates a private temporary ho
 4. Hand off to another publisher. Require rejection of the retired machine even when supplied the latest head, epoch and sequence. Return authority to the first home with a new credential and epoch, retain the accepted head, reject the second machine and verify that a new publication can be restored and read.
 
 Only the local capture is synthetic. The test uses the Python publication and recovery code, deployed HTTP actions and Convex transactions over loopback. The publisher crash is injected after HTTP acceptance. The backend restart is controlled. This test does not establish power-loss safety, hosted behavior, actual Mac source reconciliation or a production cutover. The harness terminates its backend, checks that the ports closed and removes the disposable directory on normal exit or handled failure. An uncatchable termination of the harness itself can leave local resources behind.
+
+## Split Mac source preflight
+
+Use this before transferring a publisher. The replica cannot establish which revision of an unreplicated file was present at publication. A first capture establishes a separate local baseline. **No result authorizes a handoff.** The tool never stops producers, updates the publisher, changes the schedule, installs recovered files or contacts external evidence sources.
+
+Run from this directory with Python 3.12+ and cryptography. For offline use, set `PIN` to a trusted split recovery directory with its original verified manifest, `MAC` to the parent of the two local data directories, `PUBLISHER` to the publisher directory and `PRIVATE` to an existing trusted, non-synced destination outside the checkout, installation and pin. The default source locations are the installed split Mac and publisher directories.
+
+```sh
+python3 -B preflight.py check --pin "$PIN" --mac "$MAC" --publisher "$PUBLISHER"
+python3 -B preflight.py backup --pin "$PIN" --mac "$MAC" --publisher "$PUBLISHER" --parent "$PRIVATE"
+# Set ARCHIVE to the full path of the new sidecars directory.
+python3 -B preflight.py check --pin "$PIN" --mac "$MAC" --publisher "$PUBLISHER" --archive "$ARCHIVE"
+python3 -B preflight.py rollback --pin "$PIN" --archive "$ARCHIVE" --parent "$PRIVATE"
+```
+
+Only `python3 -B preflight.py live-check` performs network reads. It uses the local reader proof for authenticated GETs to the configured Convex site, rejects redirects, downloads one head and its referenced blocks, and runs the split recovery, comparison, backup and rollback checks in a fresh temporary tree. It prints aggregate results and removes the tree. It takes no path overrides and keeps no backup.
+
+### Interpret the comparison
+
+- `matched` means the captured database and replicated source inputs agree. Generated HTML differences are counted separately. A changed derived page needs review before activation.
+- `append-only` requires an unchanged prefix and newer complete snapshot groups with the same stream membership, priorities and progress, or strictly newer quota samples. Those new observations are **not** included in the pinned rollback. Obtain a fresh pin to keep them.
+- `conflict` (exit 2) blocks a backup. Check rewritten history, action or milestone changes, missing or changed source files, unmatched decision lines, receipt or journal mismatch, a pending operation, or differences from an explicitly supplied sidecar baseline. A newer receipt requires a fresh pin. A pending journal requires operation reconciliation, never deletion. Other errors (exit 1) also stop recovery. The tool retries unstable captures up to three times and refuses SQLite journal/WAL state because immutable reads could miss changes.
+- A legacy publisher has no ownership journal. Pending status is unknown in that case. A matching local journal does not verify remote ownership. File identity, size, modification and change times bracket the capture. They detect concurrent writes but cannot prevent a subsequent write. Independently quiesce and reconcile the collector, direct action log, manager edits, owner-answer endpoint, quota and report jobs, watcher and scheduled publishers before any actual transition.
+
+### Custody and rollback limits
+
+The supplemental archive includes only decisions Markdown, cost estimates, portfolio notes, batch-marker configuration and the optional owner-answer JSONL. This split-installation check requires the first four. Missing answers are recorded without creating an empty file. Tagged decisions are checked against logged summaries and reasons, and untagged imports against stored summaries. Neither establishes an original source timestamp or a unique decision identity. Baseline checks compare bytes and the notes timestamp used by the desktop.
+
+The backup records the exact recovery manifest digest, generation, sidecar hashes and times. A rollback verifies that pairing and creates a new private split directory from the pinned SQL rows and source files plus the captured sidecars. It does not replace the live directories or migrate authority. Retain the original recovery for the reader fragments. Treat both directories as sensitive plaintext. Keep their manifests under independent custody. Local checksums alone cannot authenticate a rewritten manifest. Review free text for secrets before retaining any backup. Common credential patterns and linked inputs are rejected, but pattern checks cannot recognize every secret.
+
+Batch paths are configuration only and are never followed. Batch results, external evidence, raw thread and provider logs, traces, Git data, webhook credentials, owner keys, publisher journals, trigger and compliance state, schedules, automation definitions and installed programs remain outside this backup. Resolve those dependencies separately. Run `python3 -B -m unittest test_preflight test_gate test_recovery` for the synthetic checks.
