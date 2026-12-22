@@ -185,12 +185,17 @@ def overview_group(settings, row):
 
 def reshape_overview(html):
     rows = snap_rows()
-    g0 = re.search(r"<h2>Governor's read[^<]*</h2>", html); s1 = re.search(r"<h2>1\.[^<]*</h2>", html)
-    if not (g0 and s1) or not rows: return html
+    s1 = re.search(r"<h2>1\.[^<]*</h2>", html)
+    if not s1 or not rows: return html
+    # The report author may rename or omit the notes. Groups are independent.
+    g0 = re.search(r"<h2>((?:Governor|Portfolio manager)['’]s read)[^<]*</h2>", html, re.I)
     g_end = re.search(r"<h2>3\.", html)
-    gov_block = html[g0.start():g_end.start()] if g_end else ""
-    # the governor block sits inside 2..3, after progress detail: cut it out
-    html = html.replace(gov_block, "", 1)
+    gov_block = ""
+    heading = "Governor's read"
+    if g0 and g_end and g0.start() < g_end.start():
+        gov_block = html[g0.start():g_end.start()]
+        heading = g0[1]
+        html = html[:g0.start()] + html[g_end.start():]
     streams = config()["workstreams"]
     settings = {w["id"]: w for w in streams}
     t0 = html.index("<table>", html.index(s1.group(0))); t1 = html.index("</table>", t0)
@@ -240,14 +245,15 @@ def reshape_overview(html):
     html = html[:t0] + tbl2 + html[t1:]
     # governor cards -> readable blocks
     cards = re.findall(r"<div class='card'>(.*?)</div>", gov_block, re.S)
-    upd = re.search(r"updated ([\d:]+ [AP]M) PT", gov_block); gts = ""
-    if upd and ZoneInfo:
-        try:
-            now = datetime.datetime.now(ZoneInfo("America/Los_Angeles")); t = datetime.datetime.strptime(upd.group(1), "%I:%M %p")
-            d = now.replace(hour=t.hour, minute=t.minute, second=0, microsecond=0)
-            if d > now: d -= datetime.timedelta(days=1)
-            gts = f" <span class='ago-pri' data-ts='{int(d.timestamp())}' data-pre='updated ' style='font-weight:400;text-transform:none;letter-spacing:0'></span>"
-        except Exception: pass
+    # A time without a date must not become "today" on every rebuild.
+    gts = ""
+    notes = pathlib.Path(GOV) / "portfolio-notes.html"
+    try:
+        if gov_block and notes.read_text().strip() == gov_block.strip():
+            timestamp = int(notes.stat().st_mtime)
+            gts = f" <span class='ago-pri' data-ts='{timestamp}' data-pre='notes updated ' style='font-weight:400;text-transform:none;letter-spacing:0'></span>"
+    except OSError:
+        pass
     def first(t):
         m = re.match(r"(.+?[.!?])(\s+.*)?$", t.strip(), re.S)
         return (m.group(1), (m.group(2) or "").strip()) if m else (t, "")
@@ -260,7 +266,7 @@ def reshape_overview(html):
         one, rest = first(b)
         more = f"<details><summary>More</summary>{rest}</details>" if rest else ""
         items += f"<li><div class='t'>{t}</div><div class='w'>{one}</div>{more}</li>"
-    top = f"<h2>Governor's read{gts}</h2><ul class='read2'>{items}</ul>"
+    top = f"<h2>{heading}{gts}</h2><ul class='read2'>{items}</ul>"
     html = html.replace(s1.group(0), "<h2>Workstreams</h2>", 1)
     t1 = html.index("</table>", html.index("<h2>Workstreams</h2>")) + 8
     html = html[:t1] + top + html[t1:]
@@ -271,6 +277,10 @@ def wrap(html, path, mtime=None):
     match = re.fullmatch(r"/ws-([a-z0-9_-]+)\.html", path)
     if match:
         key = match[1]
+        # An unmapped goal is different from a workstream without milestones.
+        if "No milestones yet" in html and re.search(r"of [1-9]\d* milestones done", html):
+            html = html.replace("No milestones yet", "No milestones linked")
+            html = html.replace("Manager to define milestones.", "The report lists milestones below but has no matching link for this goal.")
         stream = stream_settings().get(key)
         row = snap_rows().get(key)
         if stream:
@@ -294,7 +304,7 @@ document.addEventListener('DOMContentLoaded',function(){var r=document.createEle
 r.addEventListener('mousedown',function(e){e.preventDefault();r.classList.add('drag');var mv=function(ev){set(ev.clientX)};var up=function(){r.classList.remove('drag');document.removeEventListener('mousemove',mv);document.removeEventListener('mouseup',up)};document.addEventListener('mousemove',mv);document.addEventListener('mouseup',up)});
 r.addEventListener('dblclick',function(){set(232)});
 function rel(t){var s=Math.max(0,Date.now()/1000-t);if(s<45)return 'just now';var m=Math.round(s/60);if(m<60)return m+' min ago';var h=Math.round(s/3600);if(h<24)return h+(h==1?' hour ago':' hours ago');var d=Math.round(s/86400);return d+(d==1?' day ago':' days ago')}
-function tick(){document.querySelectorAll('.ago').forEach(function(e){e.textContent='Updated '+rel(+e.dataset.ts)});document.querySelectorAll('.ago-pri').forEach(function(e){e.textContent=(e.dataset.pre||'')+rel(+e.dataset.ts)})}
+function tick(){document.querySelectorAll('.ago').forEach(function(e){e.textContent='Page refreshed '+rel(+e.dataset.ts)});document.querySelectorAll('.ago-pri').forEach(function(e){e.textContent=(e.dataset.pre||'')+rel(+e.dataset.ts)})}
 document.addEventListener('portfolio-updated',tick);tick();setInterval(tick,20000);
 document.addEventListener('keydown',function(e){if((e.metaKey||e.ctrlKey)&&e.code==='Backslash'){e.preventDefault();var c=document.body.classList.toggle('collapsed');localStorage.setItem('sbc',c?'1':'0')}})})})()</script>"""
     html = html.replace("</head>", f"<style>{css}</style>{js}</head>", 1)
@@ -350,6 +360,8 @@ def inputs():
     try:
         with contextlib.closing(threads()) as db:
             active = db.execute("select thread_id,status,requested_at from orchestration_v2_projection_runs where status in ('running','starting','waiting') order by thread_id,requested_at").fetchall()
+            # Include runs that both started and finished between checks.
+            active.append(db.execute("select max(rowid) from orchestration_v2_projection_runs").fetchone())
     except sqlite3.Error:
         pass
     return versions, actions, settings, active
@@ -391,8 +403,6 @@ def check_changes(path, manual):
                 return {"failed": True}
         else:
             current = inputs()
-            if LAST_INPUTS is None:
-                LAST_INPUTS = current
             age = time.time() - file_version(os.path.join(GOV,"portfolio.html")) / 1e9
             changed = current != LAST_INPUTS
             # Debounce bursts of run starts without delaying source file edits.
@@ -405,6 +415,13 @@ def check_changes(path, manual):
         return {"failed": True}
     finally:
         CHECK.release()
+
+def report_loop():
+    # The desktop window can be hidden or closed for hours. Keep source-backed
+    # pages current independently, sharing the manual refresh lock.
+    while True:
+        check_changes("/", False)
+        time.sleep(15)
 
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
@@ -464,8 +481,6 @@ class S(socketserver.ThreadingMixIn, http.server.HTTPServer): daemon_threads = T
 if __name__ == "__main__":
     server = S(("127.0.0.1", int(os.environ.get("PORTFOLIO_PORT", "8765"))), H)
     regen()
-    if os.path.exists(DB):
-        try: LAST_INPUTS = inputs()
-        except (sqlite3.Error, OSError): pass
+    threading.Thread(target=report_loop, daemon=True).start()
     threading.Thread(target=pace_loop, daemon=True).start()
     server.serve_forever()

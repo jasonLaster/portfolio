@@ -101,6 +101,29 @@ def exercise():
             configure({"workstreams":[{"id":"sample","name":"Renamed","priority":1}]})
             assert server.regen(full=False)
 
+            unmapped = "<body>1 of 2 milestones done. No milestones yet. Manager to define milestones.</body>"
+            assert "No milestones linked" in server.wrap(unmapped, "/ws-demo3.html")
+            assert "No milestones yet" in server.wrap("<body>No milestones yet</body>", "/ws-demo3.html")
+
+            # The note's age follows its source, even after an overnight rebuild.
+            notes = ROOT / "portfolio-notes.html"
+            notes.write_text("<h2>Portfolio manager's read (updated 10:10 AM PT)</h2>"
+                             "<div class='card'><b>Test.</b> New source.</div>")
+            os.utime(notes, (1700000000, 1700000000))
+            server.LAST_ATTEMPT = 0
+            with patch.object(server.time, "sleep", side_effect=StopIteration) as sleep:
+                try:
+                    server.report_loop()
+                except StopIteration:
+                    pass
+                sleep.assert_called_once_with(15)
+            refreshed = get("/")
+            assert "Portfolio manager's read" in refreshed and "New source." in refreshed
+            assert "data-ts='1700000000' data-pre='notes updated '" in refreshed
+            assert 'id="streams-idle"' in refreshed
+            assert 'id="streams-idle"' in server.reshape_overview(
+                (ROOT / "portfolio.html").read_text().replace(notes.read_text(), ""))
+
             # Hold the first build while a second request joins it.
             from concurrent.futures import ThreadPoolExecutor
             entered, release = threading.Event(), threading.Event()

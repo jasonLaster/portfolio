@@ -63,7 +63,7 @@
   const reportScripts = pace ? all('main script').map(s=>s.textContent) : [];
   async function check(manual=false) {
     if (busy) { if (manual && !manualInFlight) requested=true; return; }
-    if (!manual && (document.hidden || getSelection().toString() || one('select:focus'))) return;
+    if (!manual && document.hidden) return;
     busy=true;
     manualInFlight=manual;
     try {
@@ -74,6 +74,10 @@
       if (status.failed) { show('Refresh failed. Showing the last available data. Click Refresh to retry.'); return; }
       if (status.busy) return;
       if (manual || status.version !== one('main.mn').dataset.version) {
+        if (!manual && (getSelection().toString() || one('select:focus'))) {
+          show('New data available. Click Refresh to update now.');
+          return;
+        }
         const page = await fetch(location.href,{cache:'no-store'});
         if (!page.ok) throw Error();
         const doc = new DOMParser().parseFromString(await page.text(),'text/html');
@@ -103,5 +107,7 @@
     updateAge();
   }
   document.addEventListener('visibilitychange',()=>check());
+  window.addEventListener('focus',()=>check());
+  window.addEventListener('pageshow',()=>check());
   setInterval(check,5000);
 })();
