@@ -6,7 +6,6 @@ import subprocess
 import sys
 import tempfile
 import time
-from datetime import datetime
 
 AUDIT = Path(__file__).resolve().parent
 if not (AUDIT / "audit.py").exists():
@@ -27,7 +26,7 @@ def membership(state, optional):
             raise ValueError("Missing manager report")
         report = json.loads(raw)
         items = report["milestones"]
-        datetime.strptime(report["updated"], "%Y-%m-%d %I:%M %p PT")
+        audit.report_time(report["updated"])
         if report["workstream"] != ws or not isinstance(items, list):
             raise ValueError("Invalid manager report")
         if len(items) != w["total"] or sum(m["status"] == "done" for m in items) != w["done"]:

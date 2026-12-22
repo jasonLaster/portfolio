@@ -14,6 +14,19 @@ class Membership(unittest.TestCase):
         self.state = dict(view=dict(workstreams=[self.stream], milestones=self.rows), files=self.files,
                           rows=dict(milestones=self.rows, milestones_history=[dict(self.row, id="old")]))
 
+    def test_report_offsets(self):
+        from audit import report_time
+        for value in ("2026-12-22T12:56:30-08:00", "2026-12-22T20:56:30Z"):
+            report = json.loads(self.files["milestones/demo.json"])
+            report["updated"] = self.row["updated"] = value
+            self.files["milestones/demo.json"] = json.dumps(report)
+            self.assertEqual(membership(self.state, set()), 1)
+            self.assertEqual(report_time(value).strftime("%H:%M"), "12:56")
+        self.assertEqual(report_time("2026-07-01T02:00:00Z").strftime("%m-%d %H:%M"), "06-30 19:00")
+        for value in ("2026-12-22T12:56:30", "invalid", None):
+            with self.assertRaises(ValueError):
+                report_time(value)
+
     def test_retired_excluded(self):
         self.assertEqual(membership(self.state, set()), 1)
         self.rows.append(dict(self.row, id="old"))

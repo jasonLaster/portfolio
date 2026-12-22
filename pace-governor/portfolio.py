@@ -4,6 +4,7 @@ Sources: T3 state DB (threads, runs), git log of fork/main (shipped work), portf
 import json, os, re, sqlite3, time, html, datetime as dt, subprocess, collections
 from storage import GOV, DB, ROOT, config, threads, LIVE
 import maintenance, action_writer
+from audit import report_time
 from pathlib import Path
 maintenance.command(ROOT)
 HOME = os.path.expanduser("~")
@@ -196,11 +197,17 @@ AUTONOMY = ""
 def ops_extra(wid):
     if wid != P.get("changelogStream"): return ""
     return "<h2>Recent decisions</h2>" + AUTONOMY + action_html(action_rows(8)) + "<p><a class='btn' href='changelog.html'>Full changelog</a></p>"
+def report_label(value):
+    try:
+        return report_time(value).strftime("%Y-%m-%d %-I:%M %p PT")
+    except (ValueError, TypeError):
+        return "time unavailable"
+
 def ms_html(wid):
     e = eta_of(wid); m = MS.get(wid)
     if not e: return "<p class=dim>No milestone estimates yet.</p>"
     rows_ = "".join(f"<tr><td>{E(str(x.get('name','')))}</td><td>{E(x.get('status',''))}</td><td class='num'>{'-' if x.get('status')=='done' else ('?' if x.get('estHoursLeft') is None else _hm(x['estHoursLeft']))}</td><td class='dim'>{E(str(x.get('basis','')))}</td></tr>" for x in m['milestones'])
-    return f"<p><b>Finish line:</b> {E(e['finish'])}</p><p><b>{e['done']} of {e['n']} milestones done · about {_hm(e['hours'])} to finish</b> at current staffing" + (f" (+{e['unk']} milestone(s) with no estimate yet)" if e['unk'] else "") + f". Updated {E(e['upd'])} by the manager thread.</p><table><tr><th>Milestone</th><th>Status</th><th class='num'>Est. left</th><th>Basis</th></tr>{rows_}</table>"
+    return f"<p><b>Finish line:</b> {E(e['finish'])}</p><p><b>{e['done']} of {e['n']} milestones done · about {_hm(e['hours'])} to finish</b> at current staffing" + (f" (+{e['unk']} milestone(s) with no estimate yet)" if e['unk'] else "") + f". Updated {E(report_label(e['upd']))} by the manager thread.</p><table><tr><th>Milestone</th><th>Status</th><th class='num'>Est. left</th><th>Basis</th></tr>{rows_}</table>"
 RUBRIC_LEVELS = [(0,"Listed"),(4,"Tracked"),(7,"Measured"),(10,"Decision-ready"),(12,"Auditable")]
 def rubric(w, r, commits_w):
     m = MS.get(w["id"]) or {}; ms_ = m.get("milestones", []); e = eta_of(w["id"])
@@ -208,7 +215,7 @@ def rubric(w, r, commits_w):
     fresh = False
     if m.get("updated"):
         try:
-            u = dt.datetime.strptime(m["updated"].replace(" PT", ""), "%Y-%m-%d %I:%M %p").replace(tzinfo=tz).timestamp(); fresh = NOW - u < 6 * 3600
+            u = report_time(m["updated"]).timestamp(); fresh = NOW - u < 6 * 3600
         except Exception: fresh = False
     ntr = _db.execute("select count(*) from snapshots where ws=? and eta_hours is not null", (w["id"],)).fetchone()[0]
     items = [

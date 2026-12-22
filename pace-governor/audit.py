@@ -26,6 +26,18 @@ PT = ZoneInfo("America/Los_Angeles")
 POLICY = dict(closed="Closed", paused="Paused", pending="Queued", snoozedUntil="Snoozed")
 
 
+def report_time(value):
+    """Normalize manager timestamps for display while preserving source values."""
+    if not isinstance(value, str):
+        raise ValueError("Missing report timestamp")
+    if value.endswith(" PT"):
+        return datetime.strptime(value, "%Y-%m-%d %I:%M %p PT").replace(tzinfo=PT)
+    stamp = datetime.fromisoformat(value[:-1] + "+00:00" if value.endswith("Z") else value)
+    if stamp.tzinfo is None:
+        raise ValueError("Report timestamp requires an offset")
+    return stamp.astimezone(PT)
+
+
 def read_db(path):
     db = sqlite3.connect(path.resolve().as_uri() + "?mode=ro", uri=True, timeout=2)
     db.row_factory = sqlite3.Row
@@ -129,7 +141,7 @@ def reconcile(data, streams, reports, prd, counts, now, issue):
             if report.get("workstream") != k:
                 issue("report identity", k)
             try:
-                stamp = datetime.strptime(report["updated"], "%Y-%m-%d %I:%M %p PT").replace(tzinfo=PT)
+                stamp = report_time(report["updated"])
                 age = now - stamp.timestamp()
                 active = counts[0][k] or any(m["status"] == "in-progress" for m in items)
                 if age < -60:
@@ -340,7 +352,7 @@ def main():
                 issue("detail title", k)
             if k in reports:
                 try:
-                    stamp = datetime.strptime(reports[k]["updated"], "%Y-%m-%d %I:%M %p PT")
+                    stamp = report_time(reports[k]["updated"])
                 except (ValueError, KeyError, TypeError):
                     continue
                 if stamp.strftime("Report updated %a %-d %b, %-I:%M %p PT") not in page:

@@ -32,6 +32,7 @@ def exercise():
             configure({"workstreams": [{"id":"sample","name":"Example & test","priority":1,"short":"Obsolete","emoji":"🔎"}]})
             (ROOT / "milestones").mkdir()
             (ROOT / "milestones/sample.json").write_text(json.dumps({
+                "updated": "2026-07-01T02:00:00Z",
                 "milestones": [{"name":"Demo","status":"done"}]
             }))
             page = get("/refresh")
@@ -51,6 +52,8 @@ def exercise():
             assert "🔎" in page
             selected = get("/ws-sample.html")
             assert "Example &amp; test" in selected
+            assert "2026-06-30 7:00 PM PT" in selected
+            assert snap["milestones"][0]["updated"] == "2026-07-01T02:00:00Z"
             assert '<details class="ws-group" open>' in selected
             report = get("/report.html")
             assert "Pace report" in report and "Early depletion risk" in report
