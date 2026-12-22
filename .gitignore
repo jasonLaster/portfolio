@@ -18,3 +18,9 @@ __pycache__/
 !/pace-governor/changelog.js
 !/skills/*/SKILL.md
 !/pace-governor/live.js
+!/cloud/package.json
+!/cloud/package-lock.json
+!/cloud/convex/*.js
+!/cloud/*.py
+!/cloud/*.mjs
+!/cloud/README.md

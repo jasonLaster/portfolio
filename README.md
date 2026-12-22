@@ -63,3 +63,7 @@ Agent skills for running the hierarchy live under `skills/`:
 - [`skills/workstream-manager/SKILL.md`](skills/workstream-manager/SKILL.md) — long-lived workstream manager owning a workstream PRD, milestones, bounded worker delegation, and quality gates.
 
 Symlink them into `~/.claude/skills/` or `~/.codex/skills/` (or install with `npx skills add jasonLaster/portfolio`).
+
+## Private phone reader
+
+See [Convex setup and recovery](cloud/README.md) for an optional encrypted read replica of the local dashboard.
