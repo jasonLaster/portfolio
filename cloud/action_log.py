@@ -171,11 +171,15 @@ def activate(marker, location):
         os.close(fd)
 
 
-def baseline(root, gov, accepted):
+def baseline(root, gov, accepted, review=None):
     with closing(sqlite3.connect((root / "portfolio.db").as_uri()+"?mode=ro", uri=True)) as db:
         if rows(db) != accepted:
             raise RuntimeError("Publish and verify local actions before activation")
-    data = markdown(gov / "decisions.md")
+        data = markdown(gov / "decisions.md")
+        if review is not None:
+            import history_review
+            audit = history_review.verify(review, data, accepted, history_review.identities(db, accepted))
+            return dict(cursor(data), review=audit)
     if unmatched(data, accepted):
         raise RuntimeError("Unmatched historical decisions. Review exact occurrences before activation.")
     return cursor(data)

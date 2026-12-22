@@ -16,6 +16,7 @@ from contextlib import closing
 from pathlib import Path
 
 import action_log
+import history_review
 import recover
 import restore
 
@@ -157,7 +158,7 @@ def decisions(data, actions):
         raise Stop("Invalid or incomplete decisions file") from exc
 
 
-def assess(state, rows, files, extra, authority):
+def assess(state, rows, files, extra, authority, review=None, ids=None):
     conflicts = []
     newer = []
     pinned = state["rows"]
@@ -224,6 +225,11 @@ def assess(state, rows, files, extra, authority):
         files.get(n) != expected.get(n) for n in set(files) | set(expected) if n.endswith(".html")
     )
     missing = decisions(extra["decisions.md"], rows["actions"])
+    audit = None
+    if review is not None:
+        audit = history_review.verify(review, extra["decisions.md"], rows["actions"], ids)
+        require(missing == audit["occurrences"], "incomplete review")
+        missing = 0
     if missing:
         conflicts.append("unmatched decisions")
     if (
@@ -238,6 +244,7 @@ def assess(state, rows, files, extra, authority):
         advances=sorted(newer),
         derived_changes=derived,
         unmatched_decisions=missing,
+        historical_review=audit,
         writer=authority,
         handoff_ready=False,
         counts={k: len(v) for k, v in rows.items()},
@@ -249,7 +256,7 @@ def assess(state, rows, files, extra, authority):
     )
 
 
-def capture(mac, publisher, state, version, attempts=3):
+def capture(mac, publisher, state, version, attempts=3, review=None):
     for attempt in range(attempts):
         before = inputs(mac, publisher)
         require("db" in before, "missing Portfolio database")
@@ -262,7 +269,11 @@ def capture(mac, publisher, state, version, attempts=3):
                 if k not in SIDECARS | {"db", "journal", "receipt", "binding_present"}
             }
             rows = recover.read_database(before["db"][0])
-            result = assess(state, rows, files, extra, writer(before, version))
+            ids = None
+            if review is not None:
+                with closing(sqlite3.connect(before["db"][0].as_uri()+"?mode=ro&immutable=1", uri=True)) as db:
+                    ids = history_review.identities(db, rows["actions"])
+            result = assess(state, rows, files, extra, writer(before, version), review, ids)
         except (OSError, ValueError, KeyError, sqlite3.Error):
             if before == inputs(mac, publisher):
                 raise
@@ -318,9 +329,9 @@ def output(parent, forbidden, name):
     return Path(tempfile.mkdtemp(prefix=name + "-", dir=path))
 
 
-def reconcile(mac, publisher, pin, baseline=None):
+def reconcile(mac, publisher, pin, baseline=None, review=None):
     state, version, identity = pinned(pin)
-    result, extra, times = capture(mac, publisher, state, version)
+    result, extra, times = capture(mac, publisher, state, version, review=review)
     if baseline:
         previous, meta = bundle(baseline, version, identity)
         result["sidecar_baseline"] = "matched"
@@ -334,8 +345,8 @@ def reconcile(mac, publisher, pin, baseline=None):
     return result, extra, times, version, identity
 
 
-def backup(parent, mac, publisher, pin, baseline=None):
-    result, extra, times, version, identity = reconcile(mac, publisher, pin, baseline)
+def backup(parent, mac, publisher, pin, baseline=None, review=None):
+    result, extra, times, version, identity = reconcile(mac, publisher, pin, baseline, review)
     if result["comparison"] == "conflict":
         return result, None
     dest = output(parent, [mac, publisher, pin], "sidecars")
@@ -401,7 +412,7 @@ def rollback(parent, pin, archive):
         raise
 
 
-def live(mac, publisher):
+def live(mac, publisher, review=None):
     # Explicit opt-in GET-only adapter. Never follow redirects with the owner proof.
     class NoRedirect(urllib.request.HTTPRedirectHandler):
         def redirect_request(self, *args):
@@ -428,7 +439,7 @@ def live(mac, publisher):
     with tempfile.TemporaryDirectory(prefix="private-preflight-") as tmp:
         parent = Path(tmp)
         pin = recover.materialize(parent, packet, "split")
-        report, archive = backup(parent, mac, publisher, pin)
+        report, archive = backup(parent, mac, publisher, pin, review=review)
         if archive:
             rollback(parent, pin, archive)
         report["rollback_verified"] = bool(archive)
@@ -436,21 +447,56 @@ def live(mac, publisher):
     return report
 
 
+def propose(mac, parent):
+    # This offline path never opens a publisher file or invokes recovery.
+    dbpath = mac / "portfolio/portfolio.db"
+    path = mac / "pace-governor/decisions.md"
+    for directory in (mac, dbpath.parent, path.parent):
+        require(directory.is_dir() and not directory.is_symlink(), "unsafe source directory")
+    stable_db(dbpath)
+    before = regular(dbpath), regular(path)
+    data = read(path)
+    with closing(sqlite3.connect(dbpath.as_uri()+"?mode=ro&immutable=1", uri=True)) as db:
+        actions = action_log.rows(db)
+        ids = history_review.identities(db, actions)
+    proposal = history_review.propose(data, actions, ids)
+    stable_db(dbpath)
+    require(before == (regular(dbpath), regular(path)), "history changed during read")
+    dest = output(parent, [mac], "portfolio-decision-review")
+    target = dest / "proposal.json"
+    recover.store(target, json.dumps(proposal, indent=2))
+    require(json.loads(read(target)) == proposal, "proposal readback failed")
+    return dict(directory=dest.name, proposal_sha256=digest(read(target)),
+                candidates=dict(Counter(item["match"] for item in proposal["bindings"])),
+                unmatched_decisions=action_log.unmatched(data, actions), approved=0,
+                handoff_ready=False)
+
+
 def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=["live-check", "check", "backup", "rollback"])
+    parser.add_argument("mode", choices=["propose", "live-check", "check", "backup", "rollback"])
     for key in ("mac", "publisher", "pin", "parent", "archive"):
         parser.add_argument("--" + key, type=Path)
+    parser.add_argument("--review-file", type=Path)
+    parser.add_argument("--review-sha256")
     args = parser.parse_args()
+    review = None
+    if args.review_file is not None or args.review_sha256 is not None:
+        require(args.mode in ("check", "backup", "live-check") and args.review_file and args.review_sha256,
+                "supply both review options only for checks or backup")
+        review = (args.review_file, args.review_sha256)
     mac = (args.mac or Path.home() / ".onco-modal").absolute()
     publisher = (args.publisher or Path.home() / ".portfolio-cloud").absolute()
-    if args.mode == "live-check":
+    if args.mode == "propose":
+        require(args.parent and not any([args.publisher, args.pin, args.archive]), "need --parent and optional --mac")
+        report = propose(mac, args.parent)
+    elif args.mode == "live-check":
         require(
             not any([args.mac, args.publisher, args.pin, args.parent, args.archive]),
             "live-check takes no options",
         )
-        report = live(mac, publisher)
+        report = live(mac, publisher, review)
     elif args.mode == "rollback":
         require(args.pin and args.archive and args.parent, "required arguments")
         output_parent = args.parent.resolve(strict=True)
@@ -461,12 +507,12 @@ def main():
         report = {"directory": rollback(args.parent, args.pin, args.archive).name}
     elif args.mode == "backup":
         require(args.pin and args.parent, "required arguments")
-        report, dest = backup(args.parent, mac, publisher, args.pin, args.archive)
+        report, dest = backup(args.parent, mac, publisher, args.pin, args.archive, review)
         if dest:
             report["directory"] = dest.name
     else:
         require(args.pin, "pin required")
-        report = reconcile(mac, publisher, args.pin, args.archive)[0]
+        report = reconcile(mac, publisher, args.pin, args.archive, review)[0]
     print(json.dumps(report, sort_keys=True))
     return 2 if report.get("comparison") == "conflict" else 0
 

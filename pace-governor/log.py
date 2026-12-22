@@ -8,26 +8,37 @@ import action_writer
 maintenance.command(ROOT)
 ap = argparse.ArgumentParser()
 for k in ("kind", "ws", "summary"): ap.add_argument("--" + k)
-ap.add_argument("--reason", default=""); ap.add_argument("--dir", default=""); ap.add_argument("--by", default="governor")
+ap.add_argument("--reason"); ap.add_argument("--dir"); ap.add_argument("--by")
 mode = ap.add_mutually_exclusive_group()
 mode.add_argument("--enable-convex-actions", action="store_true")
 mode.add_argument("--replay", action="store_true")
 mode.add_argument("--convex", metavar="OPERATION_ID", help="Commit remotely first, reuse this ID on retry")
+ap.add_argument("--review-file")
+ap.add_argument("--review-sha256")
 a = ap.parse_args()
 with action_writer.writer() as enabled:
     fields = vars(a)
     enable = fields.pop("enable_convex_actions")
     replay = fields.pop("replay")
     operation = fields.pop("convex")
+    path, pin = fields.pop("review_file"), fields.pop("review_sha256")
+    review = None
+    if path is not None or pin is not None:
+        if not (enable and path and pin):
+            ap.error("Supply both review options only at activation")
+        review = (path, pin)
     if enable or replay:
-        if len(sys.argv) != 2:
+        if any(value is not None for value in fields.values()):
             ap.error("Run activation or replay separately")
-        result = action_writer.publish(("enable" if enable else "replay", None))
+        result = action_writer.publish(("enable" if enable else "replay", review))
         if replay:
             print("Recovered " + result if result else "No pending action")
         sys.exit(0)
     if any(fields[k] is None for k in ("kind", "ws", "summary")):
         ap.error("Expected --kind, --ws and --summary")
+    for name, default in (("reason", ""), ("dir", ""), ("by", "governor")):
+        if fields[name] is None:
+            fields[name] = default
     if enabled or operation is not None:
         if operation is None:
             operation = secrets.token_hex(32)

@@ -224,6 +224,8 @@ def publish(backup, db=None, credential=None, adopt=None, action=None):
             if binding.get("intent") or binding["pending"]:
                 raise RuntimeError("Finish pending work before activation")
             if "decisions" in binding:
+                if fields is not None:
+                    raise RuntimeError("Already active. Cannot replace historical review.")
                 if not active:
                     raise RuntimeError("Missing activation marker")
                 action_log.verify_prefix(action_log.markdown(GOV / "decisions.md"), binding["decisions"])
@@ -232,7 +234,9 @@ def publish(backup, db=None, credential=None, adopt=None, action=None):
             packet = request()
             if not packet or packet["version"] != binding["version"]:
                 raise RuntimeError("Activation parent changed")
-            position = action_log.baseline(ROOT, GOV, authenticate(packet)["rows"]["actions"])
+            position = action_log.baseline(ROOT, GOV, authenticate(packet)["rows"]["actions"], fields)
+            if "review" in position:
+                binding["historicalReview"] = position.pop("review")
             if not active:
                 action_log.activate(marker, location)
             binding["decisions"] = position

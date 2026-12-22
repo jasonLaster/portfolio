@@ -17,17 +17,15 @@ def writer():
 
 def publish(action):
     path = sys.path[:]
+    previous = os.umask(0o077)
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "cloud"))
         import sync
-    finally:
-        sys.path[:] = path
-    if sync.ROOT.resolve() != ROOT or sync.GOV.resolve() != Path(GOV):
-        raise RuntimeError("Action writer roots differ")
-    previous = os.umask(0o077)
-    try:
+        if sync.ROOT.resolve() != ROOT or sync.GOV.resolve() != Path(GOV):
+            raise RuntimeError("Action writer roots differ")
         return sync.sync(action=action)
     finally:
+        sys.path[:] = path
         os.umask(previous)
 
 

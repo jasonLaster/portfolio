@@ -243,3 +243,23 @@ python3 ../pace-governor/portfolio.py
 **Recovery.** Run `python3 ../pace-governor/log.py --replay` to finish the one encrypted outstanding operation. It reports the recovered ID or that the slot is empty. The next collector run also retries it. A second submission can fail before staging if the slot or publisher is busy. Check the ID and accepted history before resubmitting. A new plain command expresses a new decision. Replaying a direct log preserves complete lines added while offline. Cancelling an unsent import leaves the original source line eligible for the next scan. Never overwrite an ambiguous source or discard a journal. Activated snapshot publication rejects locally added action rows that bypassed the protocol.
 
 Use `python3 -B -m unittest test_imports test_preflight` and `npm run test:handoff` for the history and disk-backed split rehearsals. These use disposable homes, separate DB and report roots, real collector and log processes, a held writer lock, process interruption and backend restarts.
+
+### Review historical decision exceptions
+
+Both preflight and activation default to strict occurrence coverage. If that fails, run this offline command from `cloud` with a private destination outside the checkout and installation.
+
+```sh
+python3 -B preflight.py propose --mac "$MAC" --parent "$PRIVATE"
+```
+
+Only the split database's actions and the original decisions file supply the proposal. The command refuses outstanding SQLite journals and checks both input files for concurrent changes. It creates a private directory and a `proposal.json` containing locators, hashes and lengths. It does not copy decision text, load publisher credentials, grant approval or change the unmatched count. Keep even the hashes private.
+
+Review the original files in place. Each entry identifies a one-based physical line and decision occurrence, a zero-based half-open byte range including the line ending, the SQLite rowid and its one-based position in rowid order. Compare the entire source line with the entire row, including type, attribution, timing and reason. A matching summary is only a candidate. The only non-exact candidate shape is a source longer than 600 characters paired with exactly the first 600 characters stored by the legacy importer. Independently establish that the omitted suffix belongs to that row. No shorter, fuzzy or general prefix match is eligible. Tagged records and ordinary imports already accounted for cannot be reassigned. Ambiguous, repeated or missing candidates stop proposal creation. Investigate those cases separately.
+
+For an authorized review, preserve the unmodified proposal. The reviewer records a distinct private copy with their identifier in `reviewer`, a UTC `reviewed_at` in `YYYY-MM-DDTHH:MM:SSZ` form and JSON boolean `reviewed` set to true individually for each confirmed binding. If any entry remains uncertain, stop. Keep permissions at 0600 and retain the approved file and its exact SHA-256 digest under separate custody. Obtain the approved digest independently from the reviewer. Computing it from an untrusted file at use time defeats the integrity check. The digest pins bytes and does not authenticate the reviewer.
+
+Pass both `--review-file "$REVIEW"` and `--review-sha256 "$APPROVED_SHA256"` explicitly to each authorized `preflight.py check`, `backup` or `live-check` invocation and later to `log.py --enable-convex-actions` only during a separately authorized activation. Preflight still enforces all other checks. A proposal cannot satisfy the review check even with its own digest. Each use reconstructs the complete mapping from the exact Markdown bytes and ordered SQL history including rowids. Any append, edit, reordering or rowid change invalidates that review. Reconcile and repeat review if the inputs have moved. Do not rewrite history to fit a proposal.
+
+The preflight report and backup manifest record the review digest, source and history fingerprints and occurrence count. Activation retains this audit information in the ownership journal independently of the advancing import cursor. Preserve the reviewed artifact separately. Restoring SQL can assign new rowids and requires fresh verification. The mapping never inserts or rewrites historical records. Include `history_review.py` with the matching publisher modules during a future installation.
+
+Synthetic checks run with `python3 -B -m unittest test_history_review test_imports test_preflight`.
