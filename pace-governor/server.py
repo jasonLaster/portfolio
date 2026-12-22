@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Local portfolio app: http://127.0.0.1:8765  (stdlib only, localhost only).
 Serves local reports and the SQLite snapshot API.
-and /refresh to regenerate. Pages older than 10 minutes regenerate in the background when requested."""
+and /api/changes for coalesced refreshes and change detection."""
+import hashlib, pathlib, contextlib
 import re, http.server, socketserver, os, subprocess, json, sqlite3, time, threading, urllib.parse
 from storage import GOV, CODE, DB, config
 import sys, html as markup
@@ -255,6 +256,7 @@ def reshape_overview(html):
     html = re.sub(r"<h2>2\. ", "<h2>", html); html = re.sub(r"<h2>3\. ", "<h2>", html); html = re.sub(r"<h2>4\. ", "<h2>", html)
     return html
 def wrap(html, path, mtime=None):
+    stamp = page_version(path)
     html = rehead(html, mtime or time.time())
     if path in ('/', '/portfolio.html', ''): html = reshape_overview(html)
     css = open(os.path.join(CODE, "shell.css")).read()
@@ -266,39 +268,18 @@ r.addEventListener('mousedown',function(e){e.preventDefault();r.classList.add('d
 r.addEventListener('dblclick',function(){set(232)});
 function rel(t){var s=Math.max(0,Date.now()/1000-t);if(s<45)return 'just now';var m=Math.round(s/60);if(m<60)return m+' min ago';var h=Math.round(s/3600);if(h<24)return h+(h==1?' hour ago':' hours ago');var d=Math.round(s/86400);return d+(d==1?' day ago':' days ago')}
 function tick(){document.querySelectorAll('.ago').forEach(function(e){e.textContent='Updated '+rel(+e.dataset.ts)});document.querySelectorAll('.ago-pri').forEach(function(e){e.textContent=(e.dataset.pre||'')+rel(+e.dataset.ts)})}
-tick();setInterval(tick,20000);
+document.addEventListener('portfolio-updated',tick);tick();setInterval(tick,20000);
 document.addEventListener('keydown',function(e){if((e.metaKey||e.ctrlKey)&&e.code==='Backslash'){e.preventDefault();var c=document.body.classList.toggle('collapsed');localStorage.setItem('sbc',c?'1':'0')}})})})()</script>"""
     html = html.replace("</head>", f"<style>{css}</style>{js}</head>", 1)
-    html = html.replace("<body>", f"<body>{sidebar(path)}<main class=mn>", 1).replace("</body>", "</main></body>", 1)
+    html = html.replace("<body>", f"<body>{sidebar(path)}<main class=mn data-version='{stamp}'>", 1).replace("</body>", "</main></body>", 1)
     if path == "/report.html":
         html = html.replace("href='/refresh'", "href='/refresh?pace=1'")
-        html = html.replace("</body>", """<script>
-        (() => {
-          const age = document.querySelector('header .ago');
-          if (!age) return;
-          const updated = Number(age.dataset.ts);
-          const note = document.createElement('span');
-          note.className = 'chip';
-          note.title = 'Refreshes every 5 minutes. Click the update time to refresh now.';
-          age.before(note);
-          async function check() {
-            const stale = Date.now()/1000 - updated > 420;
-            note.textContent = stale ? 'Stale · retrying' : 'Auto · 5 min';
-            note.style.color = stale ? '#d97706' : '';
-            if (document.hidden || document.getSelection().toString()) return;
-            try {
-              const res = await fetch('/api/pace-time', {cache:'no-store'});
-              if (res.ok && Math.floor((await res.json()).updated) > updated) location.reload();
-            } catch { note.textContent = 'Offline'; }
-          }
-          document.addEventListener('visibilitychange', check);
-          setInterval(check, 30000);
-          check();
-        })();
-        </script></body>""", 1)
+        html = html.replace("<a class='chip ago'", "<span class='chip'>Auto · 5 min</span><a class='chip ago'", 1)
     if path == "/changelog.html":
         with open(os.path.join(CODE, "changelog.js")) as script:
-            html = html.replace("</body>", "<script>" + script.read() + "</script></body>", 1)
+            html = html.replace("</body>", "<script>window.initLog=function(){" + script.read() + "};initLog()</script></body>", 1)
+    with open(os.path.join(CODE, "live.js")) as script:
+        html = html.replace("</body>", "<script>" + script.read() + "</script></body>", 1)
     return html
 def pace_time():
     try: return os.path.getmtime(os.path.join(GOV, "report.html"))
@@ -318,16 +299,86 @@ def pace_loop():
         remaining = pace_time() + 300 - time.time()
         time.sleep(min(300, remaining) if remaining > 0 else 60)
 
-def regen(full=True):
-    if not LOCK.acquire(blocking=False): return False
+def file_version(path):
+    try: return os.stat(path).st_mtime_ns
+    except FileNotFoundError: return 0
+
+def page_version(path):
+    name = os.path.basename(path) or "portfolio.html"
+    parts = [file_version(os.path.join(GOV, name)), file_version(DB), file_version(DB + "-wal")]
+    return hashlib.sha256(str(parts).encode()).hexdigest()[:20]
+
+def inputs():
+    # Watch source records separately from the snapshots written by regeneration.
+    # A generated snapshot should update the view without triggering another build.
+    files = [pathlib.Path(GOV) / name for name in (
+        "portfolio.json", "prd.json", "cost.json", "budget.json", "decisions.md",
+        "portfolio-notes.html", "report.html")]
+    files.extend(sorted((pathlib.Path(DB).parent / "milestones").glob("*.json")))
+    versions = tuple((str(p), file_version(p)) for p in files)
+    with contextlib.closing(sqlite3.connect(f"file:{DB}?mode=ro", uri=True, timeout=1)) as db:
+        actions = db.execute("select * from actions order by rowid").fetchall()
+        settings = db.execute("select * from settings").fetchall()
+    active = []
     try:
-        if full: subprocess.run([sys.executable, "report.py", "6"], cwd=CODE, timeout=120, check=True)
-        subprocess.run([sys.executable, "portfolio.py"], cwd=CODE, timeout=180, check=True)
-    finally: LOCK.release()
+        with contextlib.closing(threads()) as db:
+            active = db.execute("select thread_id,status,requested_at from orchestration_v2_projection_runs where status in ('running','starting','waiting') order by thread_id,requested_at").fetchall()
+    except sqlite3.Error:
+        pass
+    return versions, actions, settings, active
+
+LAST_INPUTS = None
+LAST_ATTEMPT = 0
+FAILED = False
+CHECK = threading.Lock()
+def regen(full=True):
+    global LAST_INPUTS, LAST_ATTEMPT, FAILED
+    with LOCK:
+        LAST_ATTEMPT = time.monotonic()
+        try:
+            if full: subprocess.run([sys.executable, "report.py", "6"], cwd=CODE, timeout=120, check=True)
+            before = inputs() if os.path.exists(DB) else None
+            subprocess.run([sys.executable, "portfolio.py"], cwd=CODE, timeout=180, check=True)
+            LAST_INPUTS = before
+            FAILED = False
+        except (OSError, sqlite3.Error, subprocess.SubprocessError) as error:
+            FAILED = True
+            print("Portfolio refresh failed:", error, flush=True)
+            return False
     return True
-def stale():
-    try: return time.time() - os.path.getmtime(f"{GOV}/portfolio.html") > 600
-    except OSError: return True
+
+def check_changes(path, manual):
+    global LAST_INPUTS
+    output = os.path.join(GOV, "report.html" if path == "/report.html" else "portfolio.html")
+    previous = file_version(output)
+    if not CHECK.acquire(blocking=manual): return {"busy": True}
+    try:
+        if LOCK.locked() and not manual: return {"busy": True}
+        if manual:
+            # A concurrent request may already have rebuilt this report.
+            if file_version(output) != previous:
+                return {"version": page_version(path)}
+            if path == "/report.html":
+                refresh_pace(force=True)
+            elif not regen(full=False):
+                return {"failed": True}
+        else:
+            current = inputs()
+            if LAST_INPUTS is None:
+                LAST_INPUTS = current
+            age = time.time() - file_version(os.path.join(GOV,"portfolio.html")) / 1e9
+            changed = current != LAST_INPUTS
+            # Debounce bursts of run starts without delaying source file edits.
+            interval = 30 if FAILED or current[:-1] == LAST_INPUTS[:-1] else 3
+            if (changed or age >= 600 or FAILED) and time.monotonic() - LAST_ATTEMPT >= interval:
+                if not regen(full=False): return {"failed": True}
+        return {"version": page_version(path), "failed": FAILED and path != "/report.html"}
+    except (OSError, sqlite3.Error, subprocess.SubprocessError) as error:
+        print("Update check failed:", error, flush=True)
+        return {"failed": True}
+    finally:
+        CHECK.release()
+
 class H(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def send(self, code, body, ctype="text/html; charset=utf-8"):
@@ -346,16 +397,18 @@ class H(http.server.BaseHTTPRequestHandler):
             return
         if p == "/api/pace-time":
             self.send(200, json.dumps({"updated": pace_time()}), "application/json"); return
-        if p == "/refresh" and urllib.parse.urlparse(self.path).query == "pace=1":
-            try: refresh_pace(force=True)
-            except (OSError, subprocess.SubprocessError):
-                self.send(503, "Pace refresh failed. Go back to see the last reading."); return
-            self.send_response(302); self.send_header("Location", "/report.html")
-            self.send_header("Content-Length", "0"); self.end_headers(); return
-        if p == "/refresh":
-            ok = regen()
-            if ok: self.send_response(302); self.send_header("Location", "/"); self.send_header("Content-Length", "0"); self.end_headers()
-            else: self.send(409, "refresh already running")
+        if p in ("/api/changes", "/refresh"):
+            query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            page = query.get("page", [urllib.parse.urlparse(self.headers.get("Referer", "")).path])[0]
+            if query.get("pace") == ["1"]: page = "/report.html"
+            if not re.fullmatch(r"/(?:(?:portfolio|changelog|schedule|report|ws-[a-z0-9_-]+)\.html)?", page):
+                page = "/"
+            status = check_changes(page, p == "/refresh" or query.get("refresh") == ["1"])
+            if p == "/api/changes":
+                self.send(200, json.dumps(status), "application/json")
+            else:
+                self.send_response(303); self.send_header("Location", page)
+                self.send_header("Content-Length", "0"); self.end_headers()
             return
         if p == "/api/snapshot":
             c = sqlite3.connect(f"file:{DB}?mode=ro", uri=True); c.row_factory = sqlite3.Row
@@ -366,13 +419,21 @@ class H(http.server.BaseHTTPRequestHandler):
             self.send(200, json.dumps({"ts": last, "workstreams": rows, "milestones": ms}), "application/json"); return
         name = os.path.basename(p)
         if name in ("portfolio.html", "report.html", "changelog.html") or (name.startswith("ws-") and name.endswith(".html")):
-            if name != "report.html" and stale(): threading.Thread(target=regen, args=(False,), daemon=True).start()
             fn = f"{GOV}/{name}"
-            if os.path.exists(fn): self.send(200, wrap(open(fn, errors="ignore").read(), p, os.path.getmtime(fn))); return
+            if os.path.exists(fn):
+                with open(fn, errors="ignore") as page:
+                    content = page.read()
+                    modified = os.fstat(page.fileno()).st_mtime
+                if "</body>" not in content:
+                    self.send(503, "Page being written"); return
+                self.send(200, wrap(content, p, modified)); return
         self.send(404, "not found")
 class S(socketserver.ThreadingMixIn, http.server.HTTPServer): daemon_threads = True; allow_reuse_address = True
 if __name__ == "__main__":
     server = S(("127.0.0.1", int(os.environ.get("PORTFOLIO_PORT", "8765"))), H)
     regen()
+    if os.path.exists(DB):
+        try: LAST_INPUTS = inputs()
+        except (sqlite3.Error, OSError): pass
     threading.Thread(target=pace_loop, daemon=True).start()
     server.serve_forever()

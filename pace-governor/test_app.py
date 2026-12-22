@@ -64,6 +64,60 @@ def exercise():
                     run.assert_called_once()
                     assert "report.py" in run.call_args.args[0]
             assert "Changelog" in get("/changelog.html")
+
+            # The same open view observes a settings edit, a milestone edit,
+            # and a snapshot-only change without a regeneration feedback loop.
+            import sqlite3
+            def changes():
+                server.LAST_ATTEMPT = 0
+                return json.loads(get("/api/changes?page=/ws-sample.html"))["version"]
+            initial = changes()
+            with sqlite3.connect(server.DB) as db:
+                db.execute("update settings set document=replace(document, 'Example', 'Renamed')")
+                db.commit()
+                revised = changes()
+                assert revised != initial and "Renamed" in get("/ws-sample.html")
+                (ROOT / "milestones/sample.json").write_text(json.dumps({
+                    "milestones": [{"name":"Next task","status":"done"}]
+                }))
+                updated = changes()
+                assert updated != revised and "Next task" in get("/ws-sample.html")
+                db.execute("update snapshots set running=2, state='run'")
+                db.commit()
+                with patch.object(server.subprocess, "run") as run:
+                    assert changes() != updated
+                    assert 'id="streams-running"' in get("/")
+                    run.assert_not_called()
+
+            # Hold the first build while a second request joins it.
+            from concurrent.futures import ThreadPoolExecutor
+            entered, release = threading.Event(), threading.Event()
+            def build(*args, **kwargs):
+                entered.set()
+                assert release.wait(5)
+                os.utime(ROOT / "portfolio.html", (100,100))
+            joined = threading.Event()
+            lock = server.CHECK
+            class ObservedLock:
+                def acquire(self, blocking):
+                    if blocking and lock.locked(): joined.set()
+                    return lock.acquire(blocking=blocking)
+                def release(self):
+                    lock.release()
+            with patch.object(server, "CHECK", ObservedLock()), patch.object(server.subprocess, "run", side_effect=build) as run:
+                with ThreadPoolExecutor(2) as pool:
+                    first = pool.submit(get, "/refresh?page=/ws-sample.html")
+                    assert entered.wait(5)
+                    second = pool.submit(get, "/refresh?page=/ws-sample.html")
+                    assert joined.wait(5)
+                    assert json.loads(get("/api/changes"))["busy"]
+                    release.set()
+                    for result in (first, second):
+                        assert "Next task" in result.result(timeout=5)
+                    run.assert_called_once()
+            with patch.object(server.subprocess, "run", side_effect=OSError("test failure")):
+                assert json.loads(get("/api/changes?refresh=1"))["failed"]
+                assert "Next task" in get("/ws-sample.html")
         finally:
             http.shutdown()
 

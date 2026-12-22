@@ -46,11 +46,18 @@ function create() {
   load(process.env.START || pending || BASE + '/'); pending = null;
   if (process.env.SHOT) win.webContents.once('did-finish-load', () => setTimeout(() => win.webContents.capturePage().then(i => { fs.writeFileSync(process.env.SHOT, i.toPNG()); app.exit(0); }), 1500));
 }
+function refreshCurrentPage() {
+  if (!win) return create();
+  const page = win.webContents;
+  if (!page.getURL().startsWith(BASE + '/')) return load(BASE + '/');
+  page.executeJavaScript("document.querySelector('a[href^=\"/refresh\"]')?.click()")
+    .catch(() => page.reload());
+}
 function menu() {
   const nav = WS.map(([id, label], i) => ({ label, accelerator: i < 9 ? `CmdOrCtrl+${i + 1}` : undefined, click: () => go(`${BASE}/ws-${id}.html`) }));
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { role: 'appMenu' },
-    { label: 'Go', submenu: [{ label: 'Portfolio', accelerator: 'CmdOrCtrl+0', click: () => go(BASE + '/') }, { label: 'Pace report', accelerator: 'CmdOrCtrl+Shift+P', click: () => go(BASE + '/report.html') }, { type: 'separator' }, ...nav, { type: 'separator' }, { label: 'Back', accelerator: 'CmdOrCtrl+[', click: () => win && win.webContents.goBack() }, { label: 'Forward', accelerator: 'CmdOrCtrl+]', click: () => win && win.webContents.goForward() }, { label: 'Refresh data (regenerate)', accelerator: 'CmdOrCtrl+Shift+R', click: () => go(BASE + '/refresh') }] },
+    { label: 'Go', submenu: [{ label: 'Portfolio', accelerator: 'CmdOrCtrl+0', click: () => go(BASE + '/') }, { label: 'Pace report', accelerator: 'CmdOrCtrl+Shift+P', click: () => go(BASE + '/report.html') }, { type: 'separator' }, ...nav, { type: 'separator' }, { label: 'Back', accelerator: 'CmdOrCtrl+[', click: () => win && win.webContents.goBack() }, { label: 'Forward', accelerator: 'CmdOrCtrl+]', click: () => win && win.webContents.goForward() }, { label: 'Refresh data (regenerate)', accelerator: 'CmdOrCtrl+Shift+R', click: refreshCurrentPage }] },
     { role: 'editMenu' }, { role: 'viewMenu' }, { role: 'windowMenu' }]));
 }
 if (!app.requestSingleInstanceLock()) app.quit();

@@ -17,3 +17,4 @@ dist/
 __pycache__/
 !/pace-governor/changelog.js
 !/skills/*/SKILL.md
+!/pace-governor/live.js
