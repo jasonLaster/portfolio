@@ -138,11 +138,47 @@ def rehead(html, mtime):
         return html.replace(m.group(0), new, 1)
     return html
 
+def pending_batches():
+    """Local batch-markers.json maps stream IDs to job directory globs."""
+    import glob
+    try:
+        jobs = json.loads((pathlib.Path(GOV) / "batch-markers.json").read_text())
+    except (ValueError, OSError):
+        return set()
+    pending = set()
+    if not isinstance(jobs, dict): return pending
+    for key, pattern in jobs.items():
+        if not isinstance(pattern, str): continue
+        for folder in glob.glob(os.path.expanduser(pattern)):
+            for stage in ("read", "audit"):
+                marker = pathlib.Path(folder) / (stage + "-batch.json")
+                try:
+                    # Ignore abandoned submissions after the 24-hour batch window.
+                    stamp = marker.stat().st_mtime
+                    if not 0 <= time.time() - stamp < 86400: continue
+                    job = json.loads(marker.read_text())
+                    if not isinstance(job, dict): continue
+                    if stage == "audit":
+                        if not job.get("complete") or not job.get("ids"): continue
+                        result = marker.with_name("audit.json")
+                        if result.exists() and result.stat().st_mtime >= stamp: continue
+                    elif not job.get("id"): continue
+                    pending.add(key)
+                except (OSError, ValueError):
+                    continue
+    return pending
+
+def activity(row):
+    parts = [f"{row['running']} running"] if row["running"] else []
+    if row.get("batch_pending"): parts.append("Batch pending")
+    return " · ".join(parts)
+
 def snap_rows():
     try:
         c = sqlite3.connect(f"file:{DB}?mode=ro", uri=True); c.row_factory = sqlite3.Row
         last = c.execute("select max(ts) from snapshots").fetchone()[0]
-        return {r["ws"]: dict(r) for r in c.execute("select * from snapshots where ts=?", (last,))}
+        pending = pending_batches()
+        return {r["ws"]: dict(r, batch_pending=r["ws"] in pending) for r in c.execute("select * from snapshots where ts=?", (last,))}
     except Exception: return {}
 def _esc(t): return t.replace("&", "&amp;").replace("<", "&lt;")
 def questions(rows, names):
@@ -151,15 +187,15 @@ def questions(rows, names):
     for r in by:
         n = names.get(r["ws"], r["ws"])
         higher = [x for x in by if x["priority"] < r["priority"]]
-        if r["running"] > 0 and r["priority"] > 3 and not any(x["running"] > 0 for x in higher):
+        if r["running"] > 0 and r["priority"] > 3 and not any(activity(x) for x in higher):
             qs.append((f"promote:{r['ws']}", f"Lift {n} (P{r['priority']}) to the top for now?",
                 f"It is the only workstream running: {r['running']} running, {r['open_threads']} open threads. All {len(higher)} higher-priority streams are idle.",
                 "Yes, short term. Show it first while it is the only live work, keep the standing priority at P%d, and let the list fall back to priority order as soon as a higher stream starts." % r["priority"]))
-        if r["state"] == "stall":
+        if r["state"] == "stall" and not activity(r):
             qs.append((f"stall:{r['ws']}", f"{n}: resume or close the quiet threads?",
                 f"{r['open_threads']} open threads have gone quiet and nothing ran in the last 24 h.",
                 "Close them unless a result is due this week. Idle open threads still look like work on this board and hide what is really running."))
-        if r["priority"] <= 3 and r["running"] == 0 and r["state"] != "done" and r.get("eta_hours") and r["eta_hours"] <= 4:
+        if r["priority"] <= 3 and not activity(r) and r["state"] != "done" and r.get("eta_hours") and r["eta_hours"] <= 4:
             qs.append((f"nudge:{r['ws']}", f"Start the next milestone on {n} (P{r['priority']})?",
                 f"Nothing is running, and the manager estimates about {r['eta_hours']:.0f} h of work left ({r['done']}/{r['total']} done).",
                 "Yes. It is a top-three stream and close to done, so finishing it is the cheapest win on the board."))
@@ -175,7 +211,7 @@ def planned_group(settings):
 
 def overview_group(settings, row):
     # A hold can coexist with an in-flight run. Keep the hold visible on the row.
-    if row and row["running"]: return "Running"
+    if row and activity(row): return "Running"
     policy = planned_group(settings)
     if policy: return policy
     if not row: return "Unknown"
@@ -213,15 +249,15 @@ def reshape_overview(html):
             running, opened = r["running"], r["open_threads"]
             order = (-running if group == "Running" else 0, r["priority"])
             policy = planned_group(settings.get(wid, {}))
-            if running:
+            if activity(r):
                 rw = re.sub(r"<td style='color:[^']+' title='[^']*'><b>.*?</b>",
-                            f"<td style='color:#16a34a' title='{running} running'><b>●</b>", rw, count=1)
+                            f"<td style='color:#16a34a' title='{activity(r)}'><b>●</b>", rw, count=1)
             def state_text(match):
                 label = match[2]
                 if group in ("Paused", "Closed", "Queued"):
                     label = {"Paused": "paused by owner", "Closed": "closed by owner", "Queued": "not started"}[group]
-                if running:
-                    label = f"{running} running" + (f" · {policy.lower()}" if policy else "")
+                if activity(r):
+                    label = activity(r) + (f" · {policy.lower()}" if policy else "")
                 if (running or opened) and " open" not in label:
                     label += f" · {opened} open"
                 return match[1] + label + match[3]
@@ -287,11 +323,11 @@ def wrap(html, path, mtime=None):
             title = markup.escape(stream["name"])
             html = re.sub(r"<h1>.*?</h1>", lambda _: f"<h1>{title}</h1>", html, count=1)
             html = re.sub(r"<title>.*?</title>", lambda _: f"<title>{title} · Portfolio</title>", html, count=1)
-        if row and row["running"]:
+        if row and activity(row):
             policy = planned_group(stream or {})
             if policy:
                 html = html.replace(f">{policy} · Report updated ", ">Report updated ", 1)
-            status = f"● {row['running']} running" + (f" · {policy.lower()}" if policy else "")
+            status = "● " + activity(row) + (f" · {policy.lower()}" if policy else "")
             html = re.sub(r"<span class='chip' style='color:[^']+'>[^<]+</span>",
                           f"<span class='chip' style='color:#16a34a'>{status}</span>", html, count=1)
     html = rehead(html, mtime or time.time())
@@ -342,7 +378,7 @@ def file_version(path):
 
 def page_version(path):
     name = os.path.basename(path) or "portfolio.html"
-    parts = [file_version(os.path.join(GOV, name)), file_version(DB), file_version(DB + "-wal")]
+    parts = [sorted(pending_batches()), file_version(os.path.join(GOV, name)), file_version(DB), file_version(DB + "-wal")]
     return hashlib.sha256(str(parts).encode()).hexdigest()[:20]
 
 def inputs():
@@ -459,9 +495,11 @@ class H(http.server.BaseHTTPRequestHandler):
             last = c.execute("select max(ts) from snapshots").fetchone()[0]
             streams = stream_settings()
             rows = []
+            pending = pending_batches()
             for r in c.execute("select * from snapshots where ts=? order by priority", (last,)):
                 if r["ws"] not in streams: continue
                 stream = streams[r["ws"]]
+                r = dict(r, batch_pending=r["ws"] in pending)
                 rows.append(dict(r, label=stream["name"], group=overview_group(stream, r),
                                  policy=planned_group(stream)))
             ms = [dict(r) for r in c.execute("select * from milestones")]

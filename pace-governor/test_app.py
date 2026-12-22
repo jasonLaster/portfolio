@@ -98,6 +98,28 @@ def exercise():
             assert 'id="streams-running"' in get("/")
             assert '1 running · paused' in get("/")
             assert '● 1 running · paused' in get("/ws-demo3.html")
+            with sqlite3.connect(server.DB) as db:
+                db.execute("update snapshots set running=0")
+            (ROOT / "batch-markers.json").write_text(json.dumps({"demo3": str(ROOT)}))
+            marker = ROOT / "read-batch.json"
+            before = server.page_version("/")
+            marker.write_text('{"id":"test"}')
+            assert before != server.page_version("/")
+            row = json.loads(get("/api/snapshot"))["workstreams"][0]
+            assert row["group"] == "Running" and row["running"] == 0 and row["batch_pending"]
+            assert "Batch pending · paused" in get("/")
+            assert "● Batch pending · paused" in get("/ws-demo3.html")
+            marker.rename(ROOT / "read-batch-archived.json")
+            assert not server.pending_batches()
+            marker = ROOT / "audit-batch.json"
+            marker.write_text('{"ids":["test"],"complete":true}')
+            assert server.pending_batches() == {"demo3"}
+            os.utime(marker, (100,100))
+            assert not server.pending_batches()
+            marker.touch()
+            (ROOT / "audit.json").write_text("{}")
+            assert not server.pending_batches()
+            assert json.loads(get("/api/snapshot"))["workstreams"][0]["group"] == "Paused"
             configure({"workstreams":[{"id":"sample","name":"Renamed","priority":1}]})
             assert server.regen(full=False)
 
