@@ -103,6 +103,16 @@ def questions(rows, names):
     order = {"promote": 0, "stall": 1, "nudge": 2}
     qs.sort(key=lambda q: order[q[0].split(":")[0]])
     return qs[:3]
+def overview_group(settings, row):
+    # Paused, queued and snoozed share a snapshot code. Only the owner can close a stream.
+    for flag, label in (("closed", "Closed"), ("paused", "Paused"), ("pending", "Queued"),
+                        ("snoozedUntil", "Snoozed")):
+        if settings.get(flag): return label
+    if not row: return "Unknown"
+    if row["state"] == "snooze": return "Snoozed"
+    return "Running" if row["running"] else "Idle"
+
+
 def reshape_overview(html):
     rows = snap_rows()
     g0 = re.search(r"<h2>Governor's read[^<]*</h2>", html); s1 = re.search(r"<h2>1\.[^<]*</h2>", html)
@@ -111,27 +121,46 @@ def reshape_overview(html):
     gov_block = html[g0.start():g_end.start()] if g_end else ""
     # the governor block sits inside 2..3, after progress detail: cut it out
     html = html.replace(gov_block, "", 1)
-    # reorder workstream rows: running first, then standing priority
+    streams = config()["workstreams"]
+    settings = {w["id"]: w for w in streams}
     t0 = html.index("<table>", html.index(s1.group(0))); t1 = html.index("</table>", t0)
     tbl = html[t0:t1]; head_end = tbl.index("</tr>") + 5
-    rws = re.findall(r"<tr>.*?</tr>", tbl[head_end:], re.S)
+    groups = {k: [] for k in ("Running", "Idle", "Closed", "Paused", "Snoozed", "Queued", "Unknown")}
     names = {}
-    def key(rw):
-        m = re.search(r"href='ws-([a-z]+)\.html'>(.*?)</a>", rw)
-        if m: names[m.group(1)] = re.sub(r"<.*?>", "", m.group(2)).replace("&amp;", "&")
-        r = rows.get(m.group(1)) if m else None
-        return (-(r["running"] if r else 0), r["priority"] if r else 99)
-    srt = sorted(rws, key=key)
-    def decorate(rw):
-        m = re.search(r"href='ws-([a-z]+)\.html'", rw); r = rows.get(m.group(1)) if m else None
-        if not r: return rw
-        if r["running"]:
-            rw = re.sub(r"(<div class='dim' style='font-size:11px;color:inherit'>).*?(</div>)", lambda mm: mm.group(1) + f"{r['running']} running · {r['open_threads']} open" + mm.group(2), rw, 1, flags=re.S)
-        elif r["open_threads"]:
-            rw = re.sub(r"(<div class='dim' style='font-size:11px;color:inherit'>.*?)(</div>)", lambda mm: mm.group(1) + f" · {r['open_threads']} open" + mm.group(2), rw, 1, flags=re.S)
-        if r["running"] and r["priority"] > 3: rw = rw.replace("<td class='num'><b>", "<td class='num lifted'><b>", 1)
-        return rw
-    tbl2 = tbl[:head_end].replace("<th class='num'>Priority</th>", "<th class='num' title='Standing priority, set by you. The list shows running work first.'>Standing priority</th>") + "".join(decorate(x) for x in srt)
+    for rw in re.findall(r"<tr>.*?</tr>", tbl[head_end:], re.S):
+        m = re.search(r"href='ws-([\w-]+)\.html'>(.*?)</a>", rw)
+        wid = m.group(1) if m else None
+        if m: names[wid] = re.sub(r"<.*?>", "", m.group(2)).replace("&amp;", "&")
+        r = rows.get(wid)
+        group = overview_group(settings.get(wid, {}), r)
+        order = (0, 999)
+        if r:
+            running, opened = r["running"], r["open_threads"]
+            order = (-running if group == "Running" else 0, r["priority"])
+            def state_text(match):
+                label = match[2]
+                if group in ("Paused", "Closed", "Queued"):
+                    label = {"Paused": "paused by owner", "Closed": "closed by owner", "Queued": "not started"}[group]
+                if running:
+                    label = f"{running} running" if group == "Running" else f"{group.lower()} · {running} running"
+                if (running or opened) and " open" not in label:
+                    label += f" · {opened} open"
+                return match[1] + label + match[3]
+            rw = re.sub(r"(<div class='dim' style='font-size:11px;color:inherit'>)(.*?)(</div>)", state_text, rw, 1, flags=re.S)
+            if group == "Running" and r["priority"] > 3:
+                rw = rw.replace("<td class='num'><b>", "<td class='num lifted'><b>", 1)
+        groups[group].append((order, rw))
+
+    tbl2 = tbl[:head_end].replace(">Priority</th>", ">Standing priority</th>")
+    span = tbl2.count("<th")
+    for label, items in groups.items():
+        if not items: continue
+        target = "streams-" + label.lower()
+        tbl2 += f"""<tbody class="stream-heading"><tr><th colspan="{span}">
+<button type="button" aria-expanded="true" aria-controls="{target}"
+ onclick="const rows=document.getElementById(this.getAttribute('aria-controls'));rows.hidden=!rows.hidden;this.setAttribute('aria-expanded',String(!rows.hidden))">
+{label} <span>{len(items)}</span></button></th></tr></tbody><tbody id="{target}">"""
+        tbl2 += "".join(rw for _, rw in sorted(items, key=lambda item: item[0])) + "</tbody>"
     html = html[:t0] + tbl2 + html[t1:]
     # governor cards -> readable blocks
     cards = re.findall(r"<div class='card'>(.*?)</div>", gov_block, re.S)

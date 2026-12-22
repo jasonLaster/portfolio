@@ -36,6 +36,11 @@ def exercise():
             }))
             page = get("/refresh")
             assert page.index("<h2>Workstreams") < page.index("<h2>Governor's read")
+            assert 'id="streams-idle"' in page
+            assert 'id="streams-closed"' not in page
+            assert server.overview_group({}, {"state":"run", "running":2}) == "Running"
+            for key, label in (("paused","Paused"), ("closed","Closed"), ("pending","Queued"), ("snoozedUntil","Snoozed")):
+                assert server.overview_group({key:True}, {"state":"snooze","running":0}) == label
             snap = json.loads(get("/api/snapshot"))
             assert snap["workstreams"][0]["label"] == "Example & test"
             assert snap["milestones"][0]["name"] == "Demo"

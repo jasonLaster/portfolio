@@ -111,3 +111,12 @@ td.risk{min-width:162px;vertical-align:middle!important}
 .risk .dim{margin-top:4px;font-size:11px;line-height:1.45}
 .badge.warn{color:#c3872a;background:#c3872a15}
 .sp svg{display:block}
+
+/* Overview workstream groups */
+.stream-heading th{padding:0!important;opacity:1!important;background:var(--side)}
+.stream-heading button{width:100%;display:flex;align-items:center;gap:8px;padding:8px 10px;border:0;border-radius:0;background:none;color:var(--fg);font-size:12px;font-weight:600;cursor:pointer}
+.stream-heading button:hover{background:var(--hov)}
+.stream-heading button::before{content:"";width:5px;height:5px;border:solid var(--mut);border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);margin:0 4px}
+.stream-heading button[aria-expanded=true]::before{transform:translateY(-1px) rotate(45deg)}
+.stream-heading span{color:var(--mut);font-weight:400;font-variant-numeric:tabular-nums}
+tbody[id^="streams-"] td:nth-child(2) .dim{white-space:normal;max-width:16ch;min-width:11ch}
