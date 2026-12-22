@@ -54,3 +54,12 @@ The separate watcher.py is opt-in. It sends trigger details including thread tit
 ## Packaging
 
 Run npm run package in portfolio-app on Apple Silicon to build the unsigned macOS bundle in dist. Start the Python server separately. The icon generation scripts live in iconwork. Git tracks an explicit set of source and asset paths to keep local state out of commits.
+
+## Skills
+
+Agent skills for running the hierarchy live under `skills/`:
+
+- [`skills/portfolio-manager/SKILL.md`](skills/portfolio-manager/SKILL.md) — top-level portfolio manager coordinating workstreams, provider quotas, shared-writer handoffs, and stop rules.
+- [`skills/workstream-manager/SKILL.md`](skills/workstream-manager/SKILL.md) — long-lived workstream manager owning a workstream PRD, milestones, bounded worker delegation, and quality gates.
+
+Symlink them into `~/.claude/skills/` or `~/.codex/skills/` (or install with `npx skills add jasonLaster/portfolio`).
