@@ -180,7 +180,7 @@ class Local:
         )
         return result
 
-    def read(self, version):
+    def read(self, version, entries=400):
         try:
             with urllib.request.urlopen(self.site + "/snapshot", timeout=5):
                 raise RuntimeError("anonymous reader accepted")
@@ -190,7 +190,7 @@ class Local:
             ["node", HERE / "local_reader.mjs"],
             self.root,
             self.env,
-            data=json.dumps({"site": self.site, "owner": self.owner, "version": version}).encode(),
+            data=json.dumps({"site": self.site, "owner": self.owner, "version": version, "entries": entries}).encode(),
         )
 
 
@@ -209,6 +209,17 @@ def worker():
     mode, revision = sys.argv[1:3]
     source = fixture()
     source["files"]["prd.json"] = json.dumps({"revision": revision})
+    if mode in ("stale-html", "republish"):
+        accepted = recover.download_packet()[0]
+        source["rows"]["actions"] = accepted["rows"]["actions"]
+        if mode == "republish":
+            source["files"]["changelog.html"] = accepted["files"]["changelog.html"]
+    if mode == "action-check":
+        recovered = recover.download_packet()[0]
+        check(len(recovered["rows"]["actions"]) == 401, "remote action count")
+        check(recovered["rows"]["actions"][-1]["summary"] == "Direct <example>", "remote action")
+        check("&lt;example&gt;" in recovered["files"]["changelog.html"], "escaped action")
+        return
     if mode == "recover":
         packet = recover.download_packet()
         check(
@@ -269,6 +280,14 @@ def worker():
             patch.object(urllib.request, "urlopen", observe),
         ):
             sync.sync(adopt=sys.argv[3:] if mode == "adopt" else None)
+    except RuntimeError as exc:
+        if "Regenerate the changelog" in str(exc):
+            sys.exit(53)
+        if "rewrite accepted actions" in str(exc):
+            sys.exit(51)
+        if "pending direct action" in str(exc):
+            sys.exit(52)
+        raise
     except urllib.error.HTTPError as exc:
         if exc.code == 409:
             sys.exit(49)
@@ -333,6 +352,113 @@ def exercise(local):
         local.child(first, "recover", "resumed")
         local.read(final["version"])
         print("Takeover, stale writer with fresh parent, rollback, resumed reader OK", flush=True)
+
+
+    exercise_action(local, first, second, final)
+
+
+def interrupted_log():
+    import runpy
+    import action_log
+
+    phase, script = sys.argv[1:3]
+    sys.argv = sys.argv[2:]
+    sys.path.insert(0, str(Path(script).parent))
+    original = urllib.request.urlopen
+    markdown = action_log.project_markdown
+
+    def observe(req, **kwargs):
+        response = original(req, **kwargs)
+        if phase == "accepted" and req.full_url.endswith("/snapshot") and response.status == 204:
+            os._exit(74)
+        return response
+
+    def interrupt(*args):
+        if phase == "markdown":
+            markdown(*args)
+        os._exit(75)
+
+    urllib.request.urlopen = observe
+    action_log.project_markdown = interrupt
+    runpy.run_path(script, run_name="__main__")
+
+
+def exercise_action(local, first, retired, parent):
+    from test_recovery import fixture
+    from recover import SCHEMA
+
+    def database(home):
+        return sqlite3.connect(home / "portfolio.db")
+
+    for home in (first, retired):
+        with contextlib.closing(database(home)) as db, db:
+            db.execute("CREATE TABLE actions (" + SCHEMA["actions"] + ")")
+            db.executemany("INSERT INTO actions VALUES (?,?,?,?,?,?,?)",
+                           [tuple(row.values()) for row in fixture()["rows"]["actions"]])
+        (home / "decisions.md").write_text("Existing\n")
+
+    operation = secrets.token_hex(32)
+
+    def log(home=first, phase=None, expect=0, summary="Direct <example>"):
+        args = [sys.executable, "-B"]
+        if phase:
+            args.extend(["-c", "from local_handoff import interrupted_log; interrupted_log()", phase])
+        args.extend([HERE.parent / "pace-governor/log.py", "--convex", operation, "--kind",
+                     "policy", "--ws", "demo0", "--summary", summary, "--reason", "Synthetic"])
+        return run(args, HERE, dict(local.env, HOME=str(home), PORTFOLIO_HOME=str(home)), expect=expect)
+
+    def verify(home, count, appended):
+        with contextlib.closing(database(home)) as db:
+            check(db.execute("SELECT count(*) FROM actions").fetchone()[0] == count, "local count")
+        lines = (home / "decisions.md").read_text().splitlines()
+        check(lines[0] == "Existing" and len(lines) == 1 + appended, "markdown count")
+        if appended:
+            check(lines[-1].endswith("[policy/demo0] Direct <example> Why: Synthetic"), "markdown")
+
+    def cancel(expect):
+        run([sys.executable, "-B", HERE / "sync.py", "--cancel-unsent", operation],
+            HERE, dict(local.env, HOME=str(first), PORTFOLIO_HOME=str(first)), expect=expect)
+
+    log(expect=1)  # backend stopped
+    cancel(0)
+    operation = secrets.token_hex(32)
+    log(expect=1)
+    verify(first, 400, False)
+    journal = first / ".portfolio-cloud/ownership.db"
+    with contextlib.closing(sqlite3.connect(journal)) as db:
+        saved = db.execute("SELECT document FROM binding").fetchone()[0]
+        check(json.loads(saved)["intent"]["id"] == operation and "Direct <example>" not in saved,
+              "encrypted offline intent")
+    with local.running():
+        local.child(first, "publish", "resumed", expect=52)
+        log(phase="accepted", expect=74)
+        accepted = local.admin("status")
+        check(accepted["sequence"] == parent["sequence"] + 1, "action acceptance")
+        verify(first, 400, False)
+    with local.running():
+        local.child(first, "action-check")
+        local.read(accepted["version"], 401)
+        cancel(1)
+        log(phase="sql", expect=75)
+        cancel(1)
+        verify(first, 401, False)
+        log(phase="markdown", expect=75)
+        verify(first, 401, True)
+        log()
+        log()
+        log(summary="Conflicting retry", expect=1)
+        verify(first, 401, True)
+        local.child(first, "publish", "resumed", expect=51)
+        local.child(first, "stale-html", "later", expect=53)
+        log(retired, expect=1)
+        verify(retired, 400, False)
+        check(local.admin("status") == accepted, "replay or stale publisher changed head")
+        local.child(first, "republish", "later")
+        check(local.admin("status")["sequence"] == accepted["sequence"] + 1, "resumed snapshot")
+        local.child(first, "action-check")
+        log()
+        verify(first, 401, True)
+        print("Offline action, remote restart, SQL and Markdown crashes, browser, stale writes and republish OK")
 
 
 def main():

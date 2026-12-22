@@ -145,6 +145,13 @@ class SplitMac(unittest.TestCase):
         self.assertTrue(report["writer"]["pending"])
         self.assertIsNone(dest)
 
+        with closing(sqlite3.connect(self.pub / "ownership.db")) as db, db:
+            db.execute("UPDATE binding SET document=?", (json.dumps(dict(
+                pending=None, intent={"accepted": True}, epoch=1, sequence=1, version=self.version)),))
+        report, dest = self.backup()
+        self.assertTrue(report["writer"]["pending"])
+        self.assertIsNone(dest)
+
     def test_receipt_and_snapshot_gaps(self):
         (self.pub / "publisher").touch()
         report, dest = self.backup()

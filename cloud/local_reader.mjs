@@ -3,7 +3,7 @@ import { chromium } from "playwright";
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 
-const { site, owner, version } = JSON.parse(readFileSync(0, "utf8"));
+const { site, owner, version, entries } = JSON.parse(readFileSync(0, "utf8"));
 assert.match(site, /^http:\/\/127\.0\.0\.1:\d+$/);
 const browser = await chromium.launch({ channel: "chrome", args: ["--disable-background-networking"] });
 try {
@@ -30,7 +30,8 @@ try {
   assert.equal(await page.locator("main details").count(), 3);
   await page.getByRole("button", { name: "Changes" }).click();
   await page.getByLabel("Activity").selectOption("all");
-  assert.equal(await page.locator("main article").count(), 400);
+  assert.equal(await page.locator("main article").count(), entries);
+  if (entries === 401) assert.match(await page.locator("main article").first().innerText(), /Direct <example>/);
   await page.click("#lock");
   await page.waitForSelector("form");
   assert.equal(await page.locator("main *").count(), 0);

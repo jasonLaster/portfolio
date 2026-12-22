@@ -3,6 +3,7 @@ import base64, gzip, hashlib, hmac, json, os, re, secrets, sqlite3, sys, time
 import urllib.request
 from contextlib import closing
 import gate
+import action_log
 import maintenance  # gate resolves the shared collector modules in both layouts
 from pathlib import Path
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -106,15 +107,17 @@ def capture(backup, desktop=None):
     return state
 
 
-def sync(backup=None, adopt=None):
+def sync(backup=None, adopt=None, *, action=None):
     with maintenance.producer(ROOT):
-        return _sync(backup, adopt)
+        return _sync(backup, adopt, action)
 
 
-def _sync(backup, adopt):
+def _sync(backup, adopt, action):
     publisher = HOME / "publisher"
     journal = HOME / "ownership.db"
     if not (publisher.exists() or journal.exists() or adopt):
+        if action:
+            raise RuntimeError("Action logging requires ownership")
         return publish(backup)
     # Hold this machine's lock across capture and acknowledgement. The Convex
     # transaction is the cross-machine boundary, even for copied local journals.
@@ -127,10 +130,10 @@ def _sync(backup, adopt):
         with closing(sqlite3.connect(journal)) as db:
             db.execute("PRAGMA synchronous=FULL")
             db.execute("CREATE TABLE IF NOT EXISTS binding(id INTEGER PRIMARY KEY, document TEXT NOT NULL)")
-            return publish(backup, db, credential, adopt)
+            return publish(backup, db, credential, adopt, action)
 
 
-def publish(backup, db=None, credential=None, adopt=None):
+def publish(backup, db=None, credential=None, adopt=None, action=None):
     owner = (HOME / "owner").read_text()
     key = AESGCM(bytes.fromhex(sha("data:" + owner)))
     url = (HOME / "site").read_text() + "/snapshot"
@@ -192,10 +195,80 @@ def publish(backup, db=None, credential=None, adopt=None):
             raise RuntimeError("Pending publication no longer current")
         binding.update(sequence=binding["sequence"]+1, version=seen["version"], pending=None)
         check_position()
+        if binding.get("intent"):
+            binding["intent"]["accepted"] = True
         save()
         return seen
 
+    def encode(value):
+        return json.dumps(value, separators=(",", ":"), allow_nan=False).encode()
+
+    def digest(raw):
+        return hmac.new(owner.encode(), raw, "sha256").hexdigest()
+
+    def seal(raw, version):
+        nonce = os.urandom(12)
+        blob = nonce + key.encrypt(nonce, gzip.compress(raw, mtime=0), version.encode())
+        return base64.b64encode(blob).decode()
+
+    if action:
+        operation_id, fields = action
+        if not binding or adopt or not re.fullmatch("[0-9a-f]{64}", operation_id):
+            raise ValueError("Expected a bound publisher and a 64-hex action ID")
+        if fields is None:
+            # No request can have escaped until pending was durably recorded.
+            staged = binding.get("intent")
+            if (not staged or staged["id"] != operation_id or staged["accepted"]
+                    or binding["pending"]):
+                raise RuntimeError("Only an unsent intent can be cancelled")
+            del binding["intent"]
+            save()
+            return
+        fingerprint = digest(encode(dict(sorted(fields.items()))))
+        db.execute("CREATE TABLE IF NOT EXISTS completed_actions(id TEXT PRIMARY KEY, fingerprint TEXT)")
+        prior = db.execute("SELECT fingerprint FROM completed_actions WHERE id=?", (operation_id,)).fetchone()
+        if prior:
+            if prior[0] != fingerprint:
+                raise RuntimeError("Action ID reused with different fields")
+            return
+        if not binding.get("intent"):
+            if binding["pending"]:
+                raise RuntimeError("Resolve the pending snapshot first")
+            raw = encode(action_log.prepare(ROOT, GOV, fields))
+            version = digest(raw)
+            binding["intent"] = dict(id=operation_id, fingerprint=fingerprint,
+                                     data=seal(raw, version), version=version, accepted=False)
+            save()  # Durable before the first network access.
+        intent = binding["intent"]
+        if (intent["id"], intent["fingerprint"]) != (operation_id, fingerprint):
+            raise RuntimeError("Retry the outstanding action with its original ID and fields")
+        local = authenticate(intent)
+        if not intent["accepted"]:
+            if not binding["pending"]:
+                check_position()
+                packet = request()
+                if not packet or packet["version"] != binding["version"]:
+                    raise RuntimeError("Action parent changed")
+                current = action_log.prepare(ROOT, GOV, fields)
+                if any(local[k] != current[k] for k in ("root", "gov", "baseline", "markdown")):
+                    raise RuntimeError("Projection inputs changed before submission")
+                head = authenticate(packet)
+                action_log.extend(head, local)
+                raw = encode(head)
+                version = digest(raw)
+                binding["pending"] = dict(operation=operation_id, previous=binding["version"],
+                                          version=version, data=seal(raw, version))
+                save()
+            deliver()
+        action_log.project(ROOT, GOV, local)
+        del binding["intent"]
+        db.execute("INSERT INTO completed_actions VALUES (?,?)", (operation_id, fingerprint))
+        save()  # Same transaction as completion, after both projections.
+        return
+
     if binding:
+        if binding.get("intent"):
+            raise RuntimeError("Resolve the pending direct action before snapshot publication")
         if binding["pending"]:
             deliver()
         check_position()
@@ -217,19 +290,11 @@ def publish(backup, db=None, credential=None, adopt=None):
     previous = old["version"] if old else ""
     if binding and binding["version"] != previous:
         raise RuntimeError("Captured generation has a stale parent")
-    if binding and old and state["view"]["ts"] < authenticate(old)["view"]["ts"]:
-        raise RuntimeError("Snapshot timestamp regressed")
-
-    def encode(value):
-        return json.dumps(value, separators=(",", ":"), allow_nan=False).encode()
-
-    def digest(raw):
-        return hmac.new(owner.encode(), raw, "sha256").hexdigest()
-
-    def seal(raw, version):
-        nonce = os.urandom(12)
-        blob = nonce + key.encrypt(nonce, gzip.compress(raw, mtime=0), version.encode())
-        return base64.b64encode(blob).decode()
+    if binding and old:
+        parent = authenticate(old)
+        if state["view"]["ts"] < parent["view"]["ts"]:
+            raise RuntimeError("Snapshot timestamp regressed")
+        action_log.guard(parent, state)
 
     def verify(packet, version, raw):
         blob = base64.b64decode(packet["data"])
@@ -298,6 +363,10 @@ if __name__ == "__main__":
         maintenance.command(ROOT)
     if sys.argv[1:2] == ["init"]:
         init(sys.argv[2])
+    elif sys.argv[1:2] == ["--cancel-unsent"]:
+        if len(sys.argv) != 3:
+            sys.exit("Usage: sync.py --cancel-unsent OPERATION_ID")
+        sync(action=(sys.argv[2], None))
     elif sys.argv[1:2] == ["--adopt"]:
         if len(sys.argv) != 4:
             sys.exit("Usage: sync.py --adopt EPOCH HEAD_VERSION")

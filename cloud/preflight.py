@@ -111,11 +111,12 @@ def writer(paths, version):
             sqlite3.connect(paths["journal"][0].as_uri() + "?mode=ro&immutable=1", uri=True)
         ) as db:
             row = db.execute("""SELECT json_extract(document,'$.version'), json_extract(document,'$.epoch'),
-                json_extract(document,'$.sequence'), json_type(document,'$.pending') FROM binding WHERE id=1""").fetchone()
+                json_extract(document,'$.sequence'), json_type(document,'$.pending'),
+                json_type(document,'$.intent') FROM binding WHERE id=1""").fetchone()
         require(row and row[3] in ("null", "object"), "invalid publisher journal")
         result.update(
             mode="bound",
-            pending=row[3] == "object",
+            pending=row[3] == "object" or row[4] is not None,
             position_matches=(row[0], row[1], row[2])
             == (version, receipt.get("epoch"), receipt.get("sequence")),
         )

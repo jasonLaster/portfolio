@@ -198,3 +198,25 @@ These are future installation steps. Updating this checkout does not change runn
 The advisory lock cannot block direct SQLite clients, shell redirects, editors, manager agents, file sync, legacy jobs or another machine. Coordinate changes to portfolio settings, milestones, decisions, owner answers, budgets, costs, PRD, notes, batch markers, schedules and generated reports separately. T3, Git, provider sessions, traces, batch outputs and external automations have independent writers. Freeze or separately reconcile any required inputs. Avoid directory replacement while paused. A restored directory has its own lock identity and must remain isolated.
 
 Run `python3 -B ../pace-governor/test_maintenance.py` and the offline preflight tests above with synthetic homes.
+
+## Direct action writes through Convex (opt in)
+
+This is a standalone, bound-publisher pilot. Plain `log.py` keeps writing locally. Use the updated collector and publisher together, on a private machine with an adopted epoch, a verified current head and matching SQLite action history. Use Python with cryptography installed. Run from `cloud` with the same HOME and PORTFOLIO_HOME as the publisher. Leave PORTFOLIO_REPORTS unset. Keep a private backup of the sources and ownership journal. Stop older publisher copies before enabling this mode.
+
+Generate a fresh random ID once per decision and retain it privately with the exact arguments until completion. Use a fresh ID even for a deliberately repeated decision. For example, in a disposable installation use
+
+```sh
+id=$(python3 -c 'import secrets; print(secrets.token_hex(32))')
+python3 ../pace-governor/log.py --convex "$id" --kind policy --ws demo --summary "Example" --reason "Synthetic"
+```
+
+A zero exit means the operation finished both projections, or its completion was already recorded in this journal. For every other outcome **retry the same command with the same ID and fields**. An offline invocation can exit before submission. An interrupted invocation can also have committed remotely. Never infer rejection from a timeout. Command arguments remain visible to the local shell and process list. Use single-line text and keep secrets out of the log.
+
+- The CLI serializes cooperating log commands and takes the publisher lock. It saves one encrypted intent in the ownership journal before network access. No clear action fields are added to Convex metadata. The ID becomes the existing ownership operation ID. The encrypted replacement is derived from the authenticated pinned head, preserving archive references. The action row and escaped Changes entry commit together. Other pages, summary counters and local HTML await the next collector refresh.
+- The journal pins the exact encrypted request before sending. On retry it replays those same bytes and verifies the remote head and ownership position. Only then does it project the row at the verified SQLite history boundary and atomically replace decisions Markdown against its recorded preimage. The completion record and intent removal share one transaction. Keep the journal across restarts. This does not provide a distributed transaction across both local files. During interruption readers may see partial local progress.
+- A pending intent blocks ordinary publication and preflight. If local inputs diverged **before submission**, `python3 sync.py --cancel-unsent "$id"` removes only an intent with no prepared request and no acceptance. Reconcile the sources, regenerate and publish a matching baseline, then start a fresh operation. Once a request has been prepared cancellation fails closed. On ownership conflict or divergent projections preserve the journal and reconcile against verified recovery before any transfer. Never delete a pending journal or retry under a new ID to bypass a conflict.
+- After completion regenerate the reports and run ordinary sync to refresh the full verification receipt. A bound snapshot must preserve the accepted action prefix and match changelog title multiplicities. Until the collector catches up, a stale snapshot fails. All participating publishers need this client check because the backend cannot inspect encrypted rows. The pilot assumes one cooperating writer. Keep direct edits, legacy publishers and other action imports out of the projection window.
+
+No new endpoint, table in Convex, reader revision or hosted deployment is required on a deployment already supporting the ownership protocol. An older deployment still needs that protocol and explicit ownership activation. The installed split governor and its publisher require separate adaptation, coordinated rollout and verification. Settings, owner answers, quota, milestones, collector imports and reports remain locally authored. There is no background action queue.
+
+Run `npm run test:handoff` for the disposable disk-backed rehearsal. It exercises the real log CLI offline, interrupted remote acceptance, restart, both projection boundaries, conflicting retries, retired ownership, stale snapshots, browser Changes and a subsequent successful publication.
