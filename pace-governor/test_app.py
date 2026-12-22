@@ -84,6 +84,24 @@ def exercise():
                 }))
                 updated = changes()
                 assert updated != revised and "Next task" in get("/ws-sample.html")
+                def retired():
+                    return db.execute("select ws,id,status from milestones_history order by rowid").fetchall()
+                assert retired() == [("sample", "Demo", "done")]
+                assert [m["id"] for m in json.loads(get("/api/snapshot"))["milestones"]] == ["Next task"]
+                report = ROOT / "milestones/sample.json"
+                original_report = report.read_text()
+                for contents in ('{"milestones":[{"name":"Next task","status":"todo"}]}', '{'):
+                    report.write_text(contents)
+                    assert server.regen(full=False)
+                    assert retired() == [("sample", "Demo", "done")]
+                    assert db.execute("select id,status from milestones").fetchall() == [("Next task", "todo")]
+                report.write_text('{"milestones":[]}')
+                for _ in range(2):
+                    assert server.regen(full=False)
+                    assert json.loads(get("/api/snapshot"))["milestones"] == []
+                    assert retired() == [("sample", "Demo", "done"), ("sample", "Next task", "todo")]
+                report.write_text(original_report)
+                updated = changes()
                 db.execute("update snapshots set running=2, state='run'")
                 db.commit()
                 with patch.object(server.subprocess, "run") as run:

@@ -296,17 +296,29 @@ os.makedirs(os.path.dirname(DBP), exist_ok=True)
 _db = _sq.connect(DBP)
 _db.executescript("""create table if not exists snapshots(ts integer, ws text, priority integer, state text, running integer, open_threads integer, run_h24 real, run_h7 real, commits7 integer, done integer, total integer, eta_hours real);
 create table if not exists milestones(ws text, id text, name text, status text, est_hours real, basis text, updated text, primary key(ws,id));
+create table if not exists milestones_history(ws text, id text, name text, status text, est_hours real, basis text, updated text, removed_ts integer);
 create index if not exists snap_ws on snapshots(ws, ts);""")
 def _snapshot():
     _db.execute("delete from snapshots where ts=?", (int(NOW),))
-    _db.execute("delete from milestones")
+    # Stage the next set so replacements do not appear as removals in history.
+    _db.execute("create temp table next_milestones as select * from milestones where 0")
+    _db.execute("create unique index next_key on next_milestones(ws, id)")
     for w in P["workstreams"]:
         ths = [t for t in TH.values() if t["ws"] == w["id"]]; r = R[w["id"]]; st_, lb = state_of(w, r, ths)
         e = eta_of(w["id"]); cw = pd_ if w is ing else per_day(w["git"])
         _db.execute("insert into snapshots values (?,?,?,?,?,?,?,?,?,?,?,?)", (int(NOW), w["id"], w["priority"], st_, r["now"], sum(1 for t in ths if not t["settled"]), r["h24"], r["h7"], sum(cw), e["done"] if e else None, e["n"] if e else None, e["hours"] if e else None))
         if e:
             for x in MS[w["id"]]["milestones"]:
-                _db.execute("insert or replace into milestones values (?,?,?,?,?,?,?)", (w["id"], str(x.get("id", x.get("name"))), x.get("name"), x.get("status"), x.get("estHoursLeft"), x.get("basis"), e["upd"]))
+                _db.execute("insert into next_milestones values (?,?,?,?,?,?,?)", (w["id"], str(x.get("id", x.get("name"))), x.get("name"), x.get("status"), x.get("estHoursLeft"), x.get("basis"), e["upd"]))
+        else:
+            # A missing or unreadable report does not confirm any removals.
+            _db.execute("insert into next_milestones select * from milestones where ws=?", (w["id"],))
+    _db.execute("""insert into milestones_history
+        select m.*, ? from milestones m
+        where not exists (select 1 from next_milestones n where n.ws=m.ws and n.id=m.id)""",
+        (int(NOW),))
+    _db.execute("delete from milestones")
+    _db.execute("insert into milestones select * from next_milestones")
     _db.commit()
 _snapshot()
 sync_decisions()
