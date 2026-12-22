@@ -4,7 +4,8 @@ every 10 min reads quotas; wakes the governor thread through its webhook on trig
 Triggers: >=3 new threads in 10 min; any new thread on a provider flagged HOLD; a provider whose
 1-h burn exceeds 2x its target; running-thread count >= 8."""
 import json, os, sqlite3, subprocess, time, urllib.request, collections
-from storage import GOV as H, CODE, LIVE
+from storage import GOV as H, CODE, LIVE, ROOT
+import maintenance
 import sys
 if not LIVE: raise SystemExit("Set PORTFOLIO_LIVE=1 to enable the watcher")
 DB = "file:" + os.path.expanduser("~/.t3/userdata/statev2.sqlite") + "?mode=ro"
@@ -34,7 +35,9 @@ def fire(reason, detail):
     try: urllib.request.urlopen(urllib.request.Request(URL, body, {"Content-Type": "application/json", "User-Agent": "pace-watcher/1"}), timeout=15)
     except Exception as e: open(f"{H}/watcher.log", "a").write(f"{time.ctime()} webhook error {e}\n")
 
-while True:
+@maintenance.producer(ROOT)
+def tick():
+    global seen, last_running, last_quota
     try:
         rows, running = threads()
         ids = {r[0] for r in rows}
@@ -53,7 +56,7 @@ while True:
         last_running = len(running)
         if time.time() - last_quota > 600:
             last_quota = time.time()
-            out = subprocess.run([sys.executable, str(CODE / "pace.py")], capture_output=True, text=True, timeout=90).stdout
+            out = subprocess.run([sys.executable, str(CODE / "pace.py")], **maintenance.child_options(), capture_output=True, text=True, timeout=90).stdout
             bad = []
             for line in out.splitlines():
                 p = line.split()
@@ -64,4 +67,11 @@ while True:
             if bad: fire("burn-spike", bad)
     except Exception as e:
         open(f"{H}/watcher.log", "a").write(f"{time.ctime()} {e}\n")
+
+
+while True:
+    try:
+        tick()
+    except maintenance.Paused:
+        pass
     time.sleep(60)

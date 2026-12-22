@@ -4,7 +4,8 @@ Serves local reports and the SQLite snapshot API.
 and /api/changes for coalesced refreshes and change detection."""
 import hashlib, pathlib, contextlib
 import re, http.server, socketserver, os, subprocess, json, sqlite3, time, threading, urllib.parse
-from storage import GOV, CODE, DB, config
+from storage import GOV, CODE, DB, config, ROOT
+import maintenance
 import sys, html as markup
 LOCK = threading.Lock()
 LOGO = "<svg viewBox='-14.7 -14.7 29.3 29.3'><polygon points='3.98,-2.30 3.98,2.30 0.00,4.60 -3.98,2.30 -3.98,-2.30 -0.00,-4.60' fill='currentColor' opacity='.95' stroke-linejoin='round'/><polygon points='13.05,-2.30 13.05,2.30 9.07,4.60 5.08,2.30 5.08,-2.30 9.07,-4.60' fill='currentColor' opacity='.62' stroke-linejoin='round'/><polygon points='8.52,5.55 8.52,10.15 4.53,12.45 0.55,10.15 0.55,5.55 4.53,3.25' fill='currentColor' opacity='.4' stroke-linejoin='round'/><polygon points='-0.55,5.55 -0.55,10.15 -4.53,12.45 -8.52,10.15 -8.52,5.55 -4.53,3.25' fill='currentColor' opacity='.24' stroke-linejoin='round'/><polygon points='-5.08,-2.30 -5.08,2.30 -9.07,4.60 -13.05,2.30 -13.05,-2.30 -9.07,-4.60' fill='none' stroke='currentColor' stroke-opacity='.3' stroke-width='.9' stroke-linejoin='round'/><polygon points='-0.55,-10.15 -0.55,-5.55 -4.53,-3.25 -8.52,-5.55 -8.52,-10.15 -4.53,-12.45' fill='none' stroke='currentColor' stroke-opacity='.3' stroke-width='.9' stroke-linejoin='round'/><polygon points='8.52,-10.15 8.52,-5.55 4.53,-3.25 0.55,-5.55 0.55,-10.15 4.53,-12.45' fill='none' stroke='currentColor' stroke-opacity='.3' stroke-width='.9' stroke-linejoin='round'/></svg>"
@@ -358,10 +359,11 @@ def pace_time():
     try: return os.path.getmtime(os.path.join(GOV, "report.html"))
     except FileNotFoundError: return 0
 
+@maintenance.producer(ROOT)
 def refresh_pace(force=False):
     with LOCK:
         if force or time.time() - pace_time() >= 300:
-            subprocess.run([sys.executable, "report.py", "6"], cwd=CODE, timeout=120, check=True)
+            subprocess.run([sys.executable, "report.py", "6"], **maintenance.child_options(), cwd=CODE, timeout=120, check=True)
 
 def pace_loop():
     while True:
@@ -406,14 +408,15 @@ LAST_INPUTS = None
 LAST_ATTEMPT = 0
 FAILED = False
 CHECK = threading.Lock()
+@maintenance.producer(ROOT)
 def regen(full=True):
     global LAST_INPUTS, LAST_ATTEMPT, FAILED
     with LOCK:
         LAST_ATTEMPT = time.monotonic()
         try:
-            if full: subprocess.run([sys.executable, "report.py", "6"], cwd=CODE, timeout=120, check=True)
+            if full: subprocess.run([sys.executable, "report.py", "6"], **maintenance.child_options(), cwd=CODE, timeout=120, check=True)
             before = inputs() if os.path.exists(DB) else None
-            subprocess.run([sys.executable, "portfolio.py"], cwd=CODE, timeout=180, check=True)
+            subprocess.run([sys.executable, "portfolio.py"], **maintenance.child_options(), cwd=CODE, timeout=180, check=True)
             LAST_INPUTS = before
             FAILED = False
         except (OSError, sqlite3.Error, subprocess.SubprocessError) as error:
@@ -425,6 +428,8 @@ def regen(full=True):
 def check_changes(path, manual):
     global LAST_INPUTS
     output = os.path.join(GOV, "report.html" if path == "/report.html" else "portfolio.html")
+    if maintenance.paused(ROOT):
+        return {"maintenance": True, "failed": manual, "version": page_version(path)}
     previous = file_version(output)
     if not CHECK.acquire(blocking=manual): return {"busy": True}
     try:
@@ -518,7 +523,10 @@ class H(http.server.BaseHTTPRequestHandler):
 class S(socketserver.ThreadingMixIn, http.server.HTTPServer): daemon_threads = True; allow_reuse_address = True
 if __name__ == "__main__":
     server = S(("127.0.0.1", int(os.environ.get("PORTFOLIO_PORT", "8765"))), H)
-    regen()
+    try:
+        regen()
+    except maintenance.Paused:
+        pass  # Serve the last complete reports during maintenance.
     threading.Thread(target=report_loop, daemon=True).start()
     threading.Thread(target=pace_loop, daemon=True).start()
     server.serve_forever()

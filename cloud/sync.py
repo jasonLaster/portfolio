@@ -3,6 +3,7 @@ import base64, gzip, hashlib, hmac, json, os, re, secrets, sqlite3, sys, time
 import urllib.request
 from contextlib import closing
 import gate
+import maintenance  # gate resolves the shared collector modules in both layouts
 from pathlib import Path
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
@@ -106,6 +107,11 @@ def capture(backup, desktop=None):
 
 
 def sync(backup=None, adopt=None):
+    with maintenance.producer(ROOT):
+        return _sync(backup, adopt)
+
+
+def _sync(backup, adopt):
     publisher = HOME / "publisher"
     journal = HOME / "ownership.db"
     if not (publisher.exists() or journal.exists() or adopt):
@@ -288,6 +294,8 @@ def publish(backup, db=None, credential=None, adopt=None):
 
 if __name__ == "__main__":
     os.umask(0o077)
+    if sys.argv[1:2] != ["init"] or ROOT.exists():
+        maintenance.command(ROOT)
     if sys.argv[1:2] == ["init"]:
         init(sys.argv[2])
     elif sys.argv[1:2] == ["--adopt"]:

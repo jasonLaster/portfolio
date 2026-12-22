@@ -162,3 +162,39 @@ The supplemental archive includes only decisions Markdown, cost estimates, portf
 The backup records the exact recovery manifest digest, generation, sidecar hashes and times. A rollback verifies that pairing and creates a new private split directory from the pinned SQL rows and source files plus the captured sidecars. It does not replace the live directories or migrate authority. Retain the original recovery for the reader fragments. Treat both directories as sensitive plaintext. Keep their manifests under independent custody. Local checksums alone cannot authenticate a rewritten manifest. Review free text for secrets before retaining any backup. Common credential patterns and linked inputs are rejected, but pattern checks cannot recognize every secret.
 
 Batch paths are configuration only and are never followed. Batch results, external evidence, raw thread and provider logs, traces, Git data, webhook credentials, owner keys, publisher journals, trigger and compliance state, schedules, automation definitions and installed programs remain outside this backup. Resolve those dependencies separately. Run `python3 -B -m unittest test_preflight test_gate test_recovery` for the synthetic checks.
+
+## Local maintenance for a producer handoff
+
+Use the same existing local directory containing `portfolio.db` for every job and controller. The standalone default is `~/.portfolio`. From this directory, with the actual data root selected explicitly, run each step separately.
+
+```sh
+export PORTFOLIO_HOME="$DATA_ROOT"
+python3 -B ../pace-governor/maintenance.py pause --timeout 120
+python3 -B ../pace-governor/maintenance.py status
+```
+
+Require successful `pause` and `paused` status. A persistent `.portfolio-paused` directory closes admission before waiting for the exclusive directory flock. Shared locks cover entire jobs, including SQLite commits, report replacements, decision appends, publisher acknowledgements and the last inherited child. Only trusted synchronous children receive the open descriptor. Normal producers can still run concurrently. The separate `.portfolio-control` file serializes controllers. Keep both names and the directory inode intact. Use local filesystems with working directory flock.
+
+A timeout, busy controller, unexpected exit or lock error blocks the handoff. Check status and retry pause. An interruption before marker creation may leave the system active. Once created the marker survives controller or producer exits and process restarts. Never infer a complete transaction from an abandoned lock. Check for partial file writes, SQLite recovery, missing decision lines, pending journal entries and unacknowledged remote requests. A paused server serves existing reports and snapshot reads. Refresh requests do no work and the changes API reports maintenance. A paused publisher exits before reading its secrets. Stop any automatic retries separately before transferring ownership.
+
+1. Coordinate other writers below and confirm the installed versions. Pause on every participating machine. Keep a single operator in charge of resume.
+2. Perform the split preflight above against one verified generation. Preserve the private pin, supplemental backup and prior installation. Compare again against the archive and rehearse rollback into an isolated directory. Resolve all conflicts and unknowns before proceeding. A drain alone provides neither parity nor remote fencing.
+3. On abort, retain the original sources and confirm original authority before reopening. On transfer, fence the old publisher remotely and leave it disabled. The marker also blocks adoption. Keep schedules stopped while explicitly reopening only the intended installation for controlled adoption and verification. Never start two publishers. Recheck the first acknowledged generation before enabling its schedule.
+
+```sh
+python3 -B ../pace-governor/maintenance.py resume
+python3 -B ../pace-governor/maintenance.py status   # active
+```
+
+### Split installation prerequisites
+
+These are future installation steps. Updating this checkout does not change running processes. The split scripts have different paths, settings, owner routes and watcher logic. Preserve those differences.
+
+- Pin the database root to `~/.onco-modal/portfolio` everywhere, with `PORTFOLIO_REPORTS=~/.onco-modal/pace-governor` expanded to an absolute path for the publisher. Install the same maintenance module beside the governor scripts and in the publisher directory. For isolated Python invocations (`-I`), explicitly add the trusted resolved script directory to the import path before importing the module.
+- In split `portfolio.py`, `log.py`, `report.py` and logging `pace.py`, call `maintenance.command(DATA_ROOT)` before accessing inputs or opening writable files. Preserve read-only quota mode. Wrap any settings editor's entire read-modify-replace operation in `with maintenance.producer(DATA_ROOT):`. The public settings implementation guards initialization and configuration.
+- Port the server startup, refresh and change checks. Apply `@maintenance.producer(DATA_ROOT)` to both regeneration functions and each watcher tick, including compliance state, trigger files and webhook dispatch. Catch `maintenance.Paused` outside the tick and keep polling. Pass `**maintenance.child_options()` from server to report and collector, report to quota, and watcher to quota. Never pass it to external tools. Apply `@maintenance.owner_post(DATA_ROOT)` **outside** the split server's `do_POST` handler for answer append and reset. This returns 503 before its broad exception handler and before reading the old answers. The standalone server has no answer endpoint.
+- With old jobs stopped and drained during an authorized installation, replace the scheduled publisher's copied `sync.py`, `gate.py`, `audit.py` and `maintenance.py` together in `~/.portfolio-cloud`. Verify the LaunchAgent interpreter and absolute roots. Preserve its private state. Restart long-lived server and watcher processes with the updated code. Check every schedule, manual entry point and old script copy before relying on the barrier.
+
+The advisory lock cannot block direct SQLite clients, shell redirects, editors, manager agents, file sync, legacy jobs or another machine. Coordinate changes to portfolio settings, milestones, decisions, owner answers, budgets, costs, PRD, notes, batch markers, schedules and generated reports separately. T3, Git, provider sessions, traces, batch outputs and external automations have independent writers. Freeze or separately reconcile any required inputs. Avoid directory replacement while paused. A restored directory has its own lock identity and must remain isolated.
+
+Run `python3 -B ../pace-governor/test_maintenance.py` and the offline preflight tests above with synthetic homes.

@@ -22,6 +22,7 @@ script = HOME / "sync.py"
 shutil.copyfile(Path(__file__).with_name("sync.py"), script)
 shutil.copyfile(Path(__file__).with_name("gate.py"), HOME / "gate.py")
 shutil.copyfile(AUDIT / "audit.py", HOME / "audit.py")
+shutil.copyfile(AUDIT / "maintenance.py", HOME / "maintenance.py")
 job = dict(Label=label, ProgramArguments=[sys.executable, str(script)], StartInterval=60,
            RunAtLoad=True, EnvironmentVariables=dict(PORTFOLIO_HOME=str(ROOT),
            PORTFOLIO_REPORTS=str(GOV), PORTFOLIO_UNREPORTED=os.getenv("PORTFOLIO_UNREPORTED",""), PORTFOLIO_PORT=os.getenv("PORTFOLIO_PORT","8765")),

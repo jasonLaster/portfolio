@@ -38,6 +38,7 @@ if __name__ == "__main__":
     # Parent creates a synthetic home with this marker. Never use default paths.
     if not (Path.home() / "disposable-fixture").is_file():
         sys.exit("Run with npm run test:writers")
+    sync.ROOT = Path.home()
     with redirect_stdout(io.StringIO()), patch.object(sync, "capture", capture), patch.object(sync.urllib.request, "urlopen", transport):
         try:
             sync.sync(adopt=sys.argv[2:] or None)

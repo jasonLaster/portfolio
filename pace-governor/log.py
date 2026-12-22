@@ -2,7 +2,9 @@
 """Record a portfolio-manager action: python3 log.py --kind <priority|resources|provider|model|thread|snooze|policy|other> --ws <id|all> --summary "..." [--reason "..."] [--dir up|down|hold] [--by governor|owner]
 Writes the SQLite changelog and appends a line to decisions.md. Times are Pacific."""
 import argparse, sqlite3, os, time, datetime as dt
-from storage import GOV, DB
+from storage import ROOT, GOV, DB
+import maintenance
+maintenance.command(ROOT)
 ap = argparse.ArgumentParser()
 for k in ("kind", "ws", "summary"): ap.add_argument("--" + k, required=True)
 ap.add_argument("--reason", default=""); ap.add_argument("--dir", default=""); ap.add_argument("--by", default="governor")

@@ -203,6 +203,7 @@ def worker():
     from test_recovery import fixture
 
     home = Path.home()
+    sync.ROOT = home
     check((home / "synthetic-only").is_file(), "fixture marker")
     check(re.fullmatch(r"http://127\.0\.0\.1:\d+", (sync.HOME / "site").read_text()), "site guard")
     mode, revision = sys.argv[1:3]

@@ -2,7 +2,10 @@
 """Read provider quotas, append to history.jsonl, print pace table with measured burn.
 Usage: python3 pace.py [--no-log]"""
 import json, subprocess, sys, glob, os, time, datetime as dt
-from storage import GOV as HOME, LIVE
+from storage import ROOT, GOV as HOME, LIVE
+import maintenance
+if "--no-log" not in sys.argv:
+    maintenance.command(ROOT)
 HIST = os.path.join(HOME, "history.jsonl")
 RESERVE = {"gemini": 3.0, "claude_gpt_agy": 2.0, "codex": 2.0, "claude_code": 2.0}
 WEEK_H = 168.0

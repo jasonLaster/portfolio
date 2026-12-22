@@ -3,6 +3,8 @@
 Sources: T3 state DB (threads, runs), git log of fork/main (shipped work), portfolio.json (goals, facts, priorities), quota table from report.html."""
 import json, os, re, sqlite3, time, html, datetime as dt, subprocess, collections
 from storage import GOV, DB, ROOT, config, threads, LIVE
+import maintenance
+maintenance.command(ROOT)
 HOME = os.path.expanduser("~")
 P = config()
 REPO = P.get("repo")

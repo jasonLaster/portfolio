@@ -78,7 +78,7 @@ def publish(state):
         home = Path(tmp)
         for name,value in dict(site="https://fixture.invalid",owner=OWNER,writer="fixture").items():
             (home/name).write_text(value)
-        with patch.object(sync,"HOME",home), patch.object(sync,"capture",return_value=deepcopy(state)), \
+        with patch.object(sync,"ROOT",home), patch.object(sync,"HOME",home), patch.object(sync,"capture",return_value=deepcopy(state)), \
              patch.object(sync.urllib.request,"urlopen",side_effect=transport), redirect_stdout(io.StringIO()):
             sync.sync()
     return packets

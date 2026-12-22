@@ -10,7 +10,9 @@ Method (estimates, stated on the page):
 import json, os, re, glob, sqlite3, sys, time, html, datetime as dt, subprocess, collections
 
 HOME = os.path.expanduser("~")
-from storage import GOV, CODE, LIVE, config, threads
+from storage import ROOT, GOV, CODE, LIVE, config, threads
+import maintenance
+maintenance.command(ROOT)
 HOURS = int(sys.argv[1]) if len(sys.argv) > 1 else 6
 NOW = time.time()
 START = NOW - HOURS * 3600
@@ -23,7 +25,7 @@ def iso(s): return dt.datetime.fromisoformat(s.replace("Z", "+00:00")).timestamp
 # ---------------------------------------------------------------- quotas
 # launchd omits Homebrew, which provides the optional agy quota reader.
 os.environ["PATH"] = os.environ.get("PATH", os.defpath) + ":/opt/homebrew/bin:/usr/local/bin"
-subprocess.run([sys.executable, str(CODE / "pace.py")], capture_output=True, timeout=120, check=True)
+subprocess.run([sys.executable, str(CODE / "pace.py")], **maintenance.child_options(), capture_output=True, timeout=120, check=True)
 hist = [json.loads(l) for l in open(f"{GOV}/history.jsonl") if l.strip()]
 cur = hist[-1]
 RES = {"gemini": 3, "claude_gpt_agy": 2, "codex": 2, "claude_code": 2}

@@ -1,5 +1,7 @@
 """Local state for the standalone distribution."""
 import json
+from contextlib import closing
+import maintenance
 import os
 from pathlib import Path
 import re
@@ -18,7 +20,13 @@ LIVE = os.environ.get("PORTFOLIO_LIVE") == "1"
 
 
 def config():
-    with sqlite3.connect(DB) as db:
+    if Path(DB).exists():
+        with closing(sqlite3.connect(Path(DB).as_uri()+"?mode=ro", uri=True)) as db:
+            tables = {r[0] for r in db.execute("select name from sqlite_master where type='table'")}
+            if {"settings","actions"} <= tables:
+                row = db.execute("SELECT document FROM settings WHERE id=1").fetchone()
+                return json.loads(row[0]) if row else dict(env="",asOf="unconfigured",workstreams=[])
+    with maintenance.producer(ROOT), closing(sqlite3.connect(DB)) as db, db:
         db.execute("CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY, document TEXT)")
         db.execute("CREATE TABLE IF NOT EXISTS actions(ts integer, kind text, ws text, summary text, reason text, dir text, by text)")
         row = db.execute("SELECT document FROM settings WHERE id=1").fetchone()
@@ -39,6 +47,7 @@ def threads():
     return db
 
 
+@maintenance.producer(ROOT)
 def configure(document):
     seen = set()
     for w in document["workstreams"]:
@@ -59,7 +68,7 @@ def configure(document):
     document.setdefault("env", "")
     document.setdefault("asOf", time.strftime("%Y-%m-%d"))
     config()
-    with sqlite3.connect(DB) as db:
+    with closing(sqlite3.connect(DB)) as db, db:
         db.execute("INSERT OR REPLACE INTO settings VALUES (1, ?)", (json.dumps(document),))
 
 

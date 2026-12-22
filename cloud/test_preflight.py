@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import preflight as pf
+import maintenance
 import recover
 from test_recovery import fixture
 
@@ -41,6 +42,36 @@ class SplitMac(unittest.TestCase):
 
     def backup(self, baseline=None):
         return pf.backup(self.root, self.mac, self.pub, self.pin, baseline)
+
+    def test_paused_split_backup_rollback_and_owner_resume(self):
+        root = self.mac / "portfolio"
+        answers = self.gov / "owner-answers.jsonl"
+        original = answers.read_bytes()
+
+        class Owner:
+            def send(self, status, *_):
+                return status
+
+            @maintenance.owner_post(root)
+            def do_POST(self):
+                answers.write_bytes(b"")
+                return self.send(200)
+
+        owner = Owner()
+        self.assertEqual(maintenance.control(root, "pause"), "paused")
+        self.assertEqual(owner.do_POST(), 503)
+        self.assertTrue(owner.close_connection)
+        self.assertEqual(answers.read_bytes(), original)
+        report, archive = self.backup()
+        self.assertEqual(report["comparison"], "matched")
+        self.assertFalse(report["handoff_ready"])
+        restored = pf.rollback(self.root, self.pin, archive)
+        self.assertEqual(recover.read_database(restored / "portfolio/portfolio.db"), self.state["rows"])
+        self.assertEqual((restored / "pace-governor/owner-answers.jsonl").read_bytes(), original)
+        self.assertEqual(maintenance.control(root, "status"), "paused")
+        self.assertEqual(maintenance.control(root, "resume"), "active")
+        self.assertEqual(owner.do_POST(), 200)
+        self.assertEqual(answers.read_bytes(), b"")
 
     def test_rollback_and_exclusions(self):
         for excluded in ["webhook.url", "trigger.json", "server.err", "compliance-seen.json"]:
