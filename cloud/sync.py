@@ -213,8 +213,53 @@ def publish(backup, db=None, credential=None, adopt=None, action=None):
 
     if action:
         operation_id, fields = action
-        if not binding or adopt or not re.fullmatch("[0-9a-f]{64}", operation_id):
-            raise ValueError("Expected a bound publisher and a 64-hex action ID")
+        if not binding or adopt:
+            raise RuntimeError("Adopt a publisher before writing actions")
+        marker = ROOT / ".convex-actions"
+        location = dict(root=str(ROOT.resolve()), gov=str(GOV.resolve()), home=str(HOME.resolve()))
+        active = os.path.lexists(marker)
+        if active and (marker.is_symlink() or json.loads(marker.read_text()) != location):
+            raise RuntimeError("Action installation changed")
+        if operation_id == "enable":
+            if binding.get("intent") or binding["pending"]:
+                raise RuntimeError("Finish pending work before activation")
+            if "decisions" in binding:
+                if not active:
+                    raise RuntimeError("Missing activation marker")
+                action_log.verify_prefix(action_log.markdown(GOV / "decisions.md"), binding["decisions"])
+                return
+            check_position()
+            packet = request()
+            if not packet or packet["version"] != binding["version"]:
+                raise RuntimeError("Activation parent changed")
+            position = action_log.baseline(ROOT, GOV, authenticate(packet)["rows"]["actions"])
+            if not active:
+                action_log.activate(marker, location)
+            binding["decisions"] = position
+            save()
+            return
+        if active != ("decisions" in binding):
+            raise RuntimeError("Incomplete action activation")
+        if active:
+            data = action_log.markdown(GOV / "decisions.md")
+            action_log.verify_prefix(data, binding["decisions"])
+        source = None
+        if operation_id in ("replay", "collect"):
+            if binding.get("intent"):
+                staged = binding["intent"]
+                operation_id = staged["id"]
+                fields = authenticate(staged)["row"]
+                del fields["ts"]
+            elif operation_id == "collect" and active:
+                item = action_log.next_import(data, binding["decisions"], fields)
+                if not item:
+                    return False
+                identity, fields, source = item
+                operation_id = digest(identity.encode())
+            else:
+                return False
+        if not re.fullmatch("[0-9a-f]{64}", operation_id):
+            raise ValueError("Expected a 64-hex action ID")
         if fields is None:
             # No request can have escaped until pending was durably recorded.
             staged = binding.get("intent")
@@ -234,7 +279,11 @@ def publish(backup, db=None, credential=None, adopt=None, action=None):
         if not binding.get("intent"):
             if binding["pending"]:
                 raise RuntimeError("Resolve the pending snapshot first")
-            raw = encode(action_log.prepare(ROOT, GOV, fields))
+            prepared = action_log.prepare(ROOT, GOV, fields)
+            if source:
+                prepared["source"] = source["position"]
+                prepared["row"]["ts"] = source["ts"]
+            raw = encode(prepared)
             version = digest(raw)
             binding["intent"] = dict(id=operation_id, fingerprint=fingerprint,
                                      data=seal(raw, version), version=version, accepted=False)
@@ -243,6 +292,10 @@ def publish(backup, db=None, credential=None, adopt=None, action=None):
         if (intent["id"], intent["fingerprint"]) != (operation_id, fingerprint):
             raise RuntimeError("Retry the outstanding action with its original ID and fields")
         local = authenticate(intent)
+        if (local["root"], local["gov"]) != (location["root"], location["gov"]):
+            raise RuntimeError("Action projection destination changed")
+        if "source" in local:
+            action_log.verify_prefix(data, local["source"])
         if not intent["accepted"]:
             if not binding["pending"]:
                 check_position()
@@ -250,7 +303,12 @@ def publish(backup, db=None, credential=None, adopt=None, action=None):
                 if not packet or packet["version"] != binding["version"]:
                     raise RuntimeError("Action parent changed")
                 current = action_log.prepare(ROOT, GOV, fields)
-                if any(local[k] != current[k] for k in ("root", "gov", "baseline", "markdown")):
+                if "length" in local:
+                    action_log.verify_prefix(action_log.markdown(GOV / "decisions.md"),
+                                             dict(size=local["length"], digest=local["markdown"]))
+                elif local["markdown"] != current["markdown"]:
+                    raise RuntimeError("Legacy projection input changed")
+                if local["baseline"] != current["baseline"]:
                     raise RuntimeError("Projection inputs changed before submission")
                 head = authenticate(packet)
                 action_log.extend(head, local)
@@ -261,10 +319,12 @@ def publish(backup, db=None, credential=None, adopt=None, action=None):
                 save()
             deliver()
         action_log.project(ROOT, GOV, local)
+        if "source" in local:
+            binding["decisions"] = local["source"]
         del binding["intent"]
         db.execute("INSERT INTO completed_actions VALUES (?,?)", (operation_id, fingerprint))
         save()  # Same transaction as completion, after both projections.
-        return
+        return operation_id
 
     if binding:
         if binding.get("intent"):
@@ -295,6 +355,8 @@ def publish(backup, db=None, credential=None, adopt=None, action=None):
         if state["view"]["ts"] < parent["view"]["ts"]:
             raise RuntimeError("Snapshot timestamp regressed")
         action_log.guard(parent, state)
+        if "decisions" in binding and state["rows"]["actions"] != parent["rows"]["actions"]:
+            raise RuntimeError("Local actions bypassed the bound writer")
 
     def verify(packet, version, raw):
         blob = base64.b64decode(packet["data"])
@@ -364,7 +426,7 @@ if __name__ == "__main__":
     if sys.argv[1:2] == ["init"]:
         init(sys.argv[2])
     elif sys.argv[1:2] == ["--cancel-unsent"]:
-        if len(sys.argv) != 3:
+        if len(sys.argv) != 3 or not re.fullmatch("[0-9a-f]{64}", sys.argv[2]):
             sys.exit("Usage: sync.py --cancel-unsent OPERATION_ID")
         sync(action=(sys.argv[2], None))
     elif sys.argv[1:2] == ["--adopt"]:

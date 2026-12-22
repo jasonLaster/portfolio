@@ -15,6 +15,7 @@ from collections import Counter
 from contextlib import closing
 from pathlib import Path
 
+import action_log
 import recover
 import restore
 
@@ -150,19 +151,10 @@ def check_files(extra):
 
 
 def decisions(data, actions):
-    tagged = Counter(
-        f"[{a['kind']}/{a['ws']}] {a['summary']}" + (f" Why: {a['reason']}" if a["reason"] else "")
-        for a in actions
-    )
-    imported = {a["summary"] for a in actions}
-    missing = 0
-    for text in re.findall(r"^- \d{1,2}:\d\d [AP]M PT · (.*)$", data.decode(), re.M):
-        if text.startswith("["):
-            tagged[text] -= 1
-            missing += tagged[text] < 0
-        elif text[:600] not in imported:
-            missing += 1
-    return missing
+    try:
+        return action_log.unmatched(data, actions)
+    except ValueError as exc:
+        raise Stop("Invalid or incomplete decisions file") from exc
 
 
 def assess(state, rows, files, extra, authority):

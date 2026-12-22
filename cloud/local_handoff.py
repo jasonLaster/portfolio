@@ -214,6 +214,13 @@ def worker():
         source["rows"]["actions"] = accepted["rows"]["actions"]
         if mode == "republish":
             source["files"]["changelog.html"] = accepted["files"]["changelog.html"]
+    if mode == "verify-split":
+        accepted = recover.download_packet()[0]["rows"]["actions"]
+        with contextlib.closing(sqlite3.connect(home / "portfolio/portfolio.db")) as db:
+            db.row_factory = sqlite3.Row
+            check(accepted == [dict(row) for row in db.execute("SELECT * FROM actions ORDER BY rowid")],
+                  "split remote parity")
+        return
     if mode == "action-check":
         recovered = recover.download_packet()[0]
         check(len(recovered["rows"]["actions"]) == 401, "remote action count")
@@ -374,12 +381,24 @@ def interrupted_log():
         return response
 
     def interrupt(*args):
+        if phase == "hold":
+            print("sql", flush=True)
+            sys.stdin.readline()
+            os._exit(77)
         if phase == "markdown":
             markdown(*args)
         os._exit(75)
 
     urllib.request.urlopen = observe
-    action_log.project_markdown = interrupt
+    if phase == "import":
+        project = action_log.project
+        def crash_import(root, gov, intent):
+            project(root, gov, intent)
+            if "source" in intent:
+                os._exit(76)
+        action_log.project = crash_import
+    else:
+        action_log.project_markdown = interrupt
     runpy.run_path(script, run_name="__main__")
 
 
@@ -459,6 +478,138 @@ def exercise_action(local, first, retired, parent):
         log()
         verify(first, 401, True)
         print("Offline action, remote restart, SQL and Markdown crashes, browser, stale writes and republish OK")
+
+
+    exercise_split(local, first)
+
+
+def exercise_split(local, home):
+    dbroot, reports = home / "portfolio", home / "pace-governor"
+    dbroot.mkdir()
+    reports.mkdir()
+    database = dbroot / "portfolio.db"
+    (home / "portfolio.db").rename(database)
+    decisions = reports / "decisions.md"
+    (home / "decisions.md").rename(decisions)
+    (reports / "portfolio.json").write_text(json.dumps(dict(
+        env="", asOf="fixture", workstreams=[], changelogStream="demo0")))
+    env = dict(local.env, HOME=str(home), PORTFOLIO_HOME=str(dbroot), PORTFOLIO_REPORTS=str(reports))
+    scripts = HERE.parent / "pace-governor"
+
+    def command(script, *args, expect=0, phase=None):
+        argv = [sys.executable, "-B"]
+        if phase:
+            argv.extend(["-c", "from local_handoff import interrupted_log; interrupted_log()", phase])
+        return run([*argv, scripts / script, *args], HERE, env, expect=expect)
+
+    def summaries():
+        with contextlib.closing(sqlite3.connect(database)) as db:
+            return [r[0] for r in db.execute("SELECT summary FROM actions ORDER BY rowid")]
+
+    with local.running():
+        start = local.admin("status")
+        previous = decisions.read_bytes()
+        decisions.write_bytes(previous + b"- 1:00 PM PT \xc2\xb7 Unverified history\n")
+        command("log.py", "--enable-convex-actions", expect=1)
+        check(not (dbroot / ".convex-actions").exists(), "unsafe activation")
+        decisions.write_bytes(previous)
+        command("log.py", "--enable-convex-actions")
+        command("portfolio.py")
+        check(local.admin("status") == start, "historical replay")
+
+    args = ["--kind", "policy", "--ws", "demo0", "--summary", "Offline direct"]
+    command("log.py", *args, expect=1)
+    common = "a" * 610
+    imports = [common+"A", common+"B", common+"A"]
+    lines = "".join(f"- 1:10 PM PT · {text}\n" for text in imports).encode()
+    decisions.write_bytes(previous + lines)
+    command("portfolio.py", expect=1)
+    check(len(summaries()) == 401 and decisions.read_bytes() == previous + lines, "offline local write")
+    with local.running():
+        # Real collector drains the direct operation, then dies after the
+        # first imported row commits, before advancing the journal cursor.
+        command("portfolio.py", phase="import", expect=76)
+        check(summaries()[401:] == ["Offline direct", imports[0]], "import crash order")
+        check(local.admin("status")["sequence"] == start["sequence"]+2, "accepted before crash")
+
+    with local.running():
+        command("log.py", "--replay")
+        command("portfolio.py")
+        command("portfolio.py")
+        command("log.py", "--replay")
+        check(summaries()[401:] == ["Offline direct", *imports], "split occurrence parity")
+        expected = decisions.read_bytes()
+        check(expected.startswith(previous) and expected.endswith(lines)
+              and expected.count(b"Offline direct") == 1 and len(expected.splitlines()) == 6,
+              "split Markdown parity")
+        check((reports / "changelog.html").exists() and not (dbroot / "decisions.md").exists(),
+              "split output roots")
+        position = local.admin("status")
+        check(position["sequence"] == start["sequence"]+4, "split operation count")
+        local.child(home, "verify-split")
+        decisions.write_bytes(expected.replace(b"a"*610, b"b"*610, 1))
+        command("portfolio.py", expect=1)
+        check(local.admin("status") == position and len(summaries()) == 405, "rewrite refused")
+        decisions.write_bytes(expected)
+        command("log.py", *args)
+        check(summaries()[405:] == ["Offline direct"], "unflagged direct write")
+        check(local.admin("status")["sequence"] == position["sequence"]+1, "direct went local")
+        # Stop a real direct writer between its projections. Verify that the
+        # collector actually encounters the held lock before killing the writer.
+        import select
+        held = [sys.executable, "-B", "-c", "from local_handoff import interrupted_log; interrupted_log()",
+                "hold", scripts / "log.py", *args]
+        observer = """
+import fcntl, sys, runpy
+original = fcntl.flock
+def observe(fd, kind):
+    if kind == fcntl.LOCK_EX:
+        try:
+            original(fd, kind | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print("blocked", flush=True)
+    return original(fd, kind)
+fcntl.flock = observe
+sys.path.insert(0, sys.argv[1])
+runpy.run_path(sys.argv[2], run_name="__main__")
+"""
+        options = dict(cwd=HERE, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                       stderr=subprocess.DEVNULL)
+        writer = subprocess.Popen(held, **options)
+        collector = None
+        try:
+            check(select.select([writer.stdout], [], [], 15)[0] and writer.stdout.readline() == b"sql\n",
+                  "direct projection pause")
+            collector = subprocess.Popen([sys.executable, "-B", "-c", observer, scripts,
+                                          scripts / "portfolio.py"], **options)
+            check(select.select([collector.stdout], [], [], 15)[0]
+                  and collector.stdout.readline() == b"blocked\n", "collector did not wait")
+            writer.communicate(b"release\n", timeout=5)
+            check(writer.returncode == 77 and collector.wait(timeout=15) == 0, "collector recovery")
+        finally:
+            for child in (writer, collector):
+                if child is not None:
+                    if child.poll() is None:
+                        child.kill()
+                    child.communicate(timeout=5)
+        check(summaries()[405:] == ["Offline direct"]*2 and decisions.read_bytes().count(b"Offline direct") == 3,
+              "racing log duplicated or lost")
+        check(local.admin("status")["sequence"] == position["sequence"]+2, "collector replayed twice")
+        local.child(home, "verify-split")
+        print("Split activation, offline collector, interrupted import, repeated text, race and rewrite guard OK")
+
+
+    last = decisions.read_bytes() + "- 2:00 PM PT · Offline import\n".encode()
+    decisions.write_bytes(last)
+    command("portfolio.py", expect=1)
+    check(len(summaries()) == 407, "offline import projected early")
+    with local.running():
+        command("log.py", "--replay")
+        command("portfolio.py")
+        check(len(summaries()) == 408 and summaries()[-1] == "Offline import", "offline import replay")
+        check(decisions.read_bytes() == last, "import rewrote original file")
+        local.child(home, "verify-split")
+        print("Offline import replay without command text OK")
 
 
 def main():

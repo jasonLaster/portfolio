@@ -3,7 +3,8 @@
 Sources: T3 state DB (threads, runs), git log of fork/main (shipped work), portfolio.json (goals, facts, priorities), quota table from report.html."""
 import json, os, re, sqlite3, time, html, datetime as dt, subprocess, collections
 from storage import GOV, DB, ROOT, config, threads, LIVE
-import maintenance
+import maintenance, action_writer
+from pathlib import Path
 maintenance.command(ROOT)
 HOME = os.path.expanduser("~")
 P = config()
@@ -166,8 +167,8 @@ STATUSTXT = {"running":"running","starting":"running","waiting":"waiting","compl
 
 DIRS = {"up": ("▲", "#4cb782"), "down": ("▼", "#eb5757"), "hold": ("■", "#8a8f98"), "": ("•", "#8a8f98")}
 WSN = {w["id"]: w["name"] for w in P["workstreams"]}
-def sync_decisions():
-    if not (ROOT / "decisions.md").exists(): return
+def local_decisions():
+    if not (Path(GOV) / "decisions.md").exists(): return
     have = {r[0][:80] for r in _db.execute("select summary from actions")}
     for l in open(f"{GOV}/decisions.md"):
         m = re.match(r"- (\d{1,2}:\d\d) (AM|PM) PT · (.*)", l.strip())
@@ -276,7 +277,7 @@ css = """:root{color-scheme:light dark}body{font:15px/1.45 -apple-system,system-
 h1{margin:0}h2{margin:28px 0 8px;font-size:18px}.sub{opacity:.7;font-size:13px}.dim{opacity:.65;font-size:12px}
 table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:8px 10px;border-bottom:1px solid rgba(128,128,128,.25);vertical-align:top}th{font-size:12px;opacity:.7;font-weight:600}
 td.num{text-align:right;white-space:nowrap}.chg{color:#f59e0b;font-weight:700;font-size:12px}.card{border:1px solid rgba(128,128,128,.3);border-radius:8px;padding:10px 14px;margin:8px 0}"""
-BUD = json.loads((ROOT / "budget.json").read_text()) if (ROOT / "budget.json").exists() else {}
+BUD = json.loads((Path(GOV) / "budget.json").read_text()) if (Path(GOV) / "budget.json").exists() else {}
 PN = {"claude_code":"Claude Code","codex":"Codex","gemini":"Gemini","claude_gpt_agy":"Claude/GPT (agy)"}
 _pol = "".join(f"<tr><td><b>{E(PN[k])}</b></td><td>" + (f"<span class='chip'>Paused until {E(BUD['holdUntil'])}</span> " if k in BUD.get('hold', []) else "") + f"{E(v)}</td></tr>" for k, v in BUD.get("policy", {}).items())
 policy_html = f"<h3 style='font-size:13px;margin:14px 0 6px'>Provider policy</h3><table>{_pol}</table>" + (f"<p class='sub'>After the pause: {E(BUD.get('afterHold',''))}</p>" if BUD.get("hold") else "")
@@ -323,7 +324,11 @@ def _snapshot():
     _db.execute("insert into milestones select * from next_milestones")
     _db.commit()
 _snapshot()
-sync_decisions()
+with action_writer.writer() as enabled:
+    if enabled:
+        action_writer.collect(P.get("changelogStream", "all"))
+    else:
+        local_decisions()
 def eta_trend(wid):
     rows_ = _db.execute("select ts, eta_hours from snapshots where ws=? and eta_hours is not null order by ts desc limit 24", (wid,)).fetchall()[::-1]
     if len(rows_) < 2: return ""

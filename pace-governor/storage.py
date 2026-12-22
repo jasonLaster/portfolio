@@ -13,13 +13,15 @@ os.environ["TZ"] = "America/Los_Angeles"
 time.tzset()
 ROOT = Path(os.environ.get("PORTFOLIO_HOME", "~/.portfolio")).expanduser().resolve()
 ROOT.mkdir(mode=0o700, parents=True, exist_ok=True)
-GOV = str(ROOT)
+GOV = str(Path(os.environ.get("PORTFOLIO_REPORTS", ROOT)).expanduser().resolve())
 DB = str(ROOT / "portfolio.db")
 CODE = Path(__file__).resolve().parent
 LIVE = os.environ.get("PORTFOLIO_LIVE") == "1"
 
 
 def config():
+    if Path(GOV) != ROOT:
+        return json.loads((Path(GOV) / "portfolio.json").read_text())
     if Path(DB).exists():
         with closing(sqlite3.connect(Path(DB).as_uri()+"?mode=ro", uri=True)) as db:
             tables = {r[0] for r in db.execute("select name from sqlite_master where type='table'")}
@@ -49,6 +51,8 @@ def threads():
 
 @maintenance.producer(ROOT)
 def configure(document):
+    if Path(GOV) != ROOT:
+        raise ValueError("Split settings are managed in portfolio.json")
     seen = set()
     for w in document["workstreams"]:
         key = w["id"]
