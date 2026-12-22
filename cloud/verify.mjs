@@ -4,6 +4,8 @@ import { homedir } from "node:os";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 const { chromium } = createRequire(import.meta.url)("playwright");
+// Avoid Playwright call logs containing credentials or private selector content.
+process.on("uncaughtException", () => { console.error("Reader check failed"); process.exit(1); });
 const read = name => readFileSync(homedir()+"/.portfolio-cloud/"+name,"utf8");
 const site = read("site"), secret = read("owner");
 const token = createHash("sha256").update("read:"+secret).digest("hex");
@@ -18,6 +20,10 @@ try {
     page.on("pageerror", e => console.error(e.name));
     await page.goto(site);
     assert.equal(await page.locator("main").isVisible(),false);
+    await page.fill("input","invalid");
+    await page.click("form button");
+    await page.waitForSelector("#notice:has-text('Unable to unlock')");
+    assert.equal(await page.locator("main *").count(),0);
     await page.fill("input",secret);
     await page.click("form button");
     await page.waitForSelector("main summary");
@@ -34,8 +40,22 @@ try {
       }
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),name+" overflow");
     }
+    if (width===390 && process.argv.includes("--refresh")) {
+      const current = await page.locator("main").getAttribute("data-generation");
+      assert.ok(current);
+      const next = await page.waitForResponse(async r => r.url()===site+"/snapshot" &&
+        r.status()===200 && (await r.json()).version!==current,{timeout:150000});
+      const {version} = await next.json();
+      await page.waitForFunction(v=>document.querySelector("main").dataset.generation===v,version);
+      for (let i=0;i<15 && JSON.parse(read("receipt.json")).version!==version;i++)
+        await new Promise(resolve=>setTimeout(resolve,500));
+      assert.equal(JSON.parse(read("receipt.json")).version,version);
+      assert.ok(await page.locator("main > details").count()>0);
+      console.log("New generation rendered and verified");
+    }
     await page.click("#lock");
     await page.waitForSelector("form");
+    assert.equal(await page.locator("main *").count(),0);
     console.log(width,count,"streams, views and lock OK");
     await page.close();
   }

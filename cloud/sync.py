@@ -38,7 +38,7 @@ def stamp():
     return [(p, p.stat().st_mtime_ns, p.stat().st_size) for p in sources()]
 
 
-def capture(backup):
+def capture(backup, desktop=None):
     before = stamp()
     with sqlite3.connect((ROOT / "portfolio.db").as_uri() + "?mode=ro", uri=True) as db:
         db.row_factory = sqlite3.Row
@@ -80,10 +80,25 @@ def capture(backup):
         required.append(name)
     if not all(name in files for name in required):
         raise RuntimeError("Missing report")
-    with urllib.request.urlopen(f"http://127.0.0.1:{port}/portfolio.html", timeout=10) as response:
-        overview = response.read().decode()
-    state = dict(rows=rows, files=files, view=view, quota=quota)
-    gate.check(state, ROOT, GOV, overview, HOME)
+    # The desktop server applies current labels, policies, batch status and goal
+    # corrections after generating the files. Preserve those separately for reading.
+    if desktop is None:
+        desktop = {}
+    pages = {}
+    if "schedule.html" in files:
+        required.append("schedule.html")
+    for name in required:
+        if not re.fullmatch(r"[a-z0-9_-]+[.]html", name):
+            raise ValueError("Invalid report path")
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/{name}", timeout=10) as response:
+            desktop[name] = response.read().decode()
+        main = re.search(r"<main class=mn[^>]*>(.*?)</main>", desktop[name], re.S)
+        if not main:
+            raise ValueError("Missing desktop content")
+        if name != "changelog.html":
+            pages[name] = re.sub(r"<script\b[^>]*>.*?</script>", "", main[1], flags=re.S | re.I)
+    state = dict(rows=rows, files=files, view=view, quota=quota, pages=pages)
+    gate.check(state, ROOT, GOV, desktop["portfolio.html"], HOME)
     if before != stamp():
         raise RuntimeError("Sources changed during audit")
     return state

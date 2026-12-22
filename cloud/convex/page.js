@@ -15,6 +15,9 @@ summary{cursor:pointer}summary b{display:block;margin:4px 0}summary::marker{colo
 .running,em{color:#8ce2c4;font-style:normal}p{margin:8px 0}progress{display:block;width:100%;accent-color:#8ce2c4;margin:12px 0}
 .table{overflow:auto;margin:15px 0}table{border-collapse:collapse;font-size:14px}td,th{min-width:76px;max-width:330px;padding:7px;border-bottom:1px solid #333;text-align:left;overflow-wrap:normal}
 td:first-child,th:first-child{min-width:140px;position:sticky;left:0;background:#191c1f}
+section span+span,section a+a{margin-left:.35em}
+section .schedule-row{padding:10px 0;border-bottom:1px solid #30353b}
+select{color:inherit;background:#24282c;border:0;padding:10px;margin:10px 5px 0 0;max-width:100%;font:inherit}
 section{font-size:15px}section h1{font-size:20px;margin-top:18px}#lock{font-size:14px}button:focus-visible,summary:focus-visible{outline:2px solid #8ce2c4}
 </style>
 <header><h1>Portfolio</h1><button hidden id="lock">Lock</button></header>
@@ -39,21 +42,95 @@ const js = String.raw`(() => {
 
   // Rebuild only inert report content. Never attach source HTML, attributes or links.
   function report(parent, name) {
-    const doc = new DOMParser().parseFromString(state.files[name], "text/html");
+    const doc = new DOMParser().parseFromString(state.pages?.[name] ?? state.files[name], "text/html");
     function copy(from, to) {
       for (const n of from.childNodes) {
         if (n.nodeType === 3) { to.append(n.data); continue; }
-        if (n.nodeType !== 1 || n.matches("script,style,svg,form,button,input,noscript,template")) continue;
+        if (n.nodeType !== 1 || n.matches("script,style,svg,form,input,noscript,template,.ago,.ago-pri,.wsh-btns,.toggle>label,.gaxis")) continue;
+        if (n.matches(".win")) {
+          const label = doc.querySelector("label[for=" + [...n.classList].find(c=>/^w[0-9]+$/.test(c)) + "]");
+          add(to,"h3",label?.textContent);
+        }
+        if (n.matches(".gb.fin")) { add(to,"small","Finish line met"); continue; }
+        if (n.matches(".co")) { add(to,"small"," · Cost: " + n.textContent); continue; }
+        if (n.matches(".seg[title]")) { add(to,"small",n.title + " "); continue; }
+        if (n.matches("button")) {
+          if (n.closest(".stream-heading")) add(to,"b",n.textContent);
+          continue;
+        }
         const tag = n.localName;
         if (tag === "table") copy(n, add(add(to,"div",null,"table"),"table"));
-        else if (/^(p|h[1-4]|b|strong|br|small|ul|li|tr|td|th|thead|tbody|tfoot|div|details|summary)$/.test(tag)) {
+        else if (/^(p|h[1-4]|b|span|strong|br|small|ul|li|tr|td|th|thead|tbody|tfoot|div|details|summary)$/.test(tag)) {
           const el = add(to,tag);
           if (tag === "td" || tag === "th") el.colSpan = n.colSpan;
+          if (n.matches(".gantt .gr")) el.className = "schedule-row";
           copy(n,el);
         } else copy(n,to);
       }
     }
     copy(doc.body, add(parent,"section"));
+  }
+
+  // Keep the legacy classification in step with the desktop. parity.mjs
+  // compares the resulting ordered subsets, including equal timestamps.
+  // Legacy entries have a topic and a direction, but no explicit event class.
+  function classify(kind, text, owner) {
+    if (kind === 'owner brief') return ['background','Brief'];
+    if (owner) return ['background','Owner'];
+    if (kind === 'wake' || /\bno action[.;]/i.test(text) || /^(?:first reading:|\w+ [−+-]\d|.{0,35}\b(?:tick|wake):)/i.test(text))
+      return ['background','Monitor'];
+    const action = /\b(told|asked|assigned|routed|launched|woke|resumed|restarted|moved|switched|reassigned|snoozed|paused|blocked|stopped|interrupted|broadcast|redirected|allocated|instructed|approved|requested|froze)\b/i.test(text);
+    if (kind === 'update' || (!action && !['action','policy','priority','snooze','thread','model'].includes(kind)))
+      return ['updates','Update'];
+    if (kind === 'priority') return ['actions','Priority'];
+    if (kind === 'snooze' || /\b(hold|pause[ds]?|freeze|snoozed|stopped)\b/i.test(text)) return ['actions','Pause'];
+    if (/\b(moved|switched|reassigned|routed)\b/i.test(text)) return ['actions','Reassign'];
+    if (/\b(launched|woke|start|restarted|resumed)\b/i.test(text)) return ['actions','Start'];
+    return ['actions',kind === 'policy' ? 'Policy' : 'Coordinate'];
+  }
+
+  const filters = {view:"actions",stream:"",label:""};
+  function changes() {
+    const doc = new DOMParser().parseFromString(state.files["changelog.html"],"text/html");
+    const entries = [...doc.querySelectorAll(".act")].map(row => {
+      const text = row.querySelector("[title]").title;
+      const meta = row.querySelector(".dim").textContent;
+      const [stream,kind,who] = meta.split(" · ");
+      const [view,label] = classify(kind,text,who === "You decided");
+      return {text,meta,stream,view,label,time:row.querySelector(".at").textContent};
+    });
+    let index = 0, day = "";
+    for (const el of doc.body.children) {
+      if (el.matches("h2")) day = el.textContent;
+      if (el.matches(".act")) entries[index++].day = day;
+    }
+    function select(field, title, options) {
+      const menu = add(main,"select");
+      menu.setAttribute("aria-label",title);
+      for (const [value,label] of options) menu.add(new Option(label,value));
+      if (!options.some(([v])=>v===filters[field])) filters[field] = options[0][0];
+      menu.value = filters[field];
+      menu.onchange = () => { filters[field] = menu.value; if (field==="view") filters.label=""; render(); };
+    }
+    const choices = items => [...new Set(items)].sort().map(v=>[v,v==="all"?"Portfolio-wide":v]);
+    select("view","Activity",[["actions","Management actions"],["updates","Workstream updates"],["all","All activity"]]);
+    select("stream","Workstream",[["","All workstreams"],...choices(entries.map(e=>e.stream))]);
+    const subset = entries.filter(e=>filters.view==="all" || e.view===filters.view);
+    select("label","Category",[["","All categories"],...choices(subset.map(e=>e.label))]);
+    const shown = subset.filter(e=>(!filters.stream || filters.stream===e.stream) && (!filters.label || filters.label===e.label));
+    add(main,"p",shown.length + " of " + entries.length);
+    for (const e of shown) {
+      const a = add(main,"article");
+      add(a,"time",e.day + " · " + e.time + " · " + e.label);
+      add(a,"p",e.text);
+      add(a,"small",e.meta);
+    }
+    const policy = doc.querySelector(".card");
+    if (policy) {
+      const d = add(main,"details");
+      add(d,"summary","How decisions are made");
+      add(d,"p",policy.textContent);
+    }
   }
 
   function render() {
@@ -62,9 +139,10 @@ const js = String.raw`(() => {
     for (const b of $("nav").children) b.setAttribute("aria-current", b.textContent === tab);
     const {workstreams, milestones} = state.view;
     if (tab === "Overview") {
-      const groups = [...new Set(["Running", ...workstreams.map(w => w.group)])];
+      const groups = [...new Set(["Running","Idle","Closed","Paused","Snoozed","Queued", ...workstreams.map(w => w.group)])];
       for (const group of groups) {
         const list = workstreams.filter(w => w.group === group);
+        if (group === "Running") list.sort((a,b)=>b.running-a.running || a.priority-b.priority);
         if (!list.length) continue;
         add(main, "h2", group + " · " + list.length, group === "Running" ? "running" : "");
         for (const w of list) {
@@ -72,7 +150,7 @@ const js = String.raw`(() => {
           d.dataset.id = w.ws;
           const s = add(d,"summary");
           add(s,"b", w.label);
-          add(s,"small", (w.batch_pending ? "Batch pending · " : "") + w.running + " running · " + w.open_threads + " open · " + (w.total == null ? "No manager report" : w.done + "/" + w.total + " milestones"));
+          add(s,"small", (w.policy && w.policy !== group ? w.policy + " · " : "") + (w.batch_pending ? "Batch pending · " : "") + w.running + " running · " + w.open_threads + " open · " + (w.total == null ? "No manager report" : w.done + "/" + w.total + " milestones"));
           d.ontoggle = () => {
             if (!d.open || d.children.length > 1) return;
             for (const m of milestones.filter(m => m.ws === w.ws))
@@ -85,23 +163,27 @@ const js = String.raw`(() => {
     } else if (tab === "Quota") {
       add(main,"h2","Weekly quota remaining");
       add(main,"small","Measured " + date(state.quota.t));
+      const labels = {claude_code:"Claude Code",codex:"Codex",gemini:"Gemini (agy)",claude_gpt_agy:"Claude/GPT (agy)"};
+      const pace = new DOMParser().parseFromString(state.pages?.["report.html"] ?? state.files["report.html"],"text/html");
       for (const [name,q] of Object.entries(state.quota)) {
         if (!q || typeof q !== "object") continue;
         const a = add(main,"article"), row = add(a,"div",null,"row");
-        add(row,"b",name.replaceAll("_"," "));
+        const title = labels[name] || name.replaceAll("_"," ");
+        add(row,"b",title);
+        const sample = typeof q.as_of === "string" ? Date.parse(q.as_of)/1000 : q.as_of ?? state.quota.t;
+        const stale = !Number.isFinite(sample) || Date.now()/1000 - sample > 1800 || q.reset <= Date.now()/1000;
         add(row,"em",q.remaining == null ? "Unknown" : q.remaining + "%");
         const bar = add(a,"progress");
         bar.max = 100;
         if (q.remaining != null) bar.value = q.remaining;
-        if (q.reset) add(a,"small","Resets " + date(q.reset));
+        const source = [...pace.querySelectorAll("table:first-of-type tr")].find(r=>r.cells[0]?.textContent===title);
+        const risk = source?.querySelector(".risk");
+        if (stale) add(a,"p","Unknown · Reading out of date");
+        else if (risk) add(a,"p",[...risk.children].map(c=>c.textContent).join(" · "));
+        add(a,"small","Sample " + date(sample) + (q.reset ? " · Resets " + date(q.reset) : ""));
       }
     } else if (tab === "Changes") {
-      for (const r of [...state.rows.actions].reverse()) {
-        const a = add(main,"article");
-        add(a,"small",date(r.ts) + " · " + r.ws + " · " + r.kind);
-        add(a,"p",r.summary);
-        if (r.reason) add(a,"small",r.reason);
-      }
+      changes();
     } else {
       for (const [name,label] of [["report.html","Pace report"],["portfolio.html","Portfolio report"],["schedule.html","Schedule"]]) {
         if (!state.files[name]) continue;
@@ -129,6 +211,7 @@ const js = String.raw`(() => {
         const raw = await crypto.subtle.decrypt({name:"AES-GCM",iv:bytes.slice(0,12),additionalData:encoder.encode(packet.version)},key,bytes.slice(12));
         state = await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream("gzip"))).json();
         version = packet.version;
+        main.dataset.generation = version;
         $("form").hidden = true;
         $("#reader").hidden = $("#lock").hidden = false;
         render();
