@@ -43,8 +43,8 @@ def configure(document):
     seen = set()
     for w in document["workstreams"]:
         key = w["id"]
-        if not re.fullmatch("[a-z]+", key) or key in seen:
-            raise ValueError("Workstream ids must be unique lowercase letters")
+        if not re.fullmatch("[a-z][a-z0-9_-]*", key) or key in seen:
+            raise ValueError("Workstream ids must be unique and start with a lowercase letter, followed by lowercase letters, digits, underscores or hyphens")
         seen.add(key)
         if not isinstance(w["priority"], int) or not isinstance(w["name"], str):
             raise ValueError("Expected integer priority and string name")

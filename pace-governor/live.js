@@ -25,6 +25,7 @@
     const windowId = one('.toggle input:checked')?.id;
     const budget = one('#spt')?.textContent === 'Budget';
     const openRows = new Set(all('tr.grp.open').map(r=>r.dataset.g));
+    document.title = doc.title;
     one('nav.sb').replaceWith(nav);
     one('main.mn').replaceWith(main);
     for (const d of all('.ws-group')) {

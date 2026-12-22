@@ -6,9 +6,11 @@ async function updateMenu() {
   try {
     const res = await fetch(BASE + '/api/snapshot');
     const { workstreams } = await res.json();
-    WS = workstreams.map(w => [w.ws, w.label || w.ws]);
+    const next = workstreams.map(w => [w.ws, w.label || w.ws]);
+    if (JSON.stringify(next) === JSON.stringify(WS)) return;
+    WS = next;
     menu();
-  } catch { /* The server can still be starting. */ }
+  } catch { /* Retain the last menu while the local server restarts. */ }
 }
 const stateFile = path.join(app.getPath('userData'), 'window.json');
 let win = null, pending = null;
@@ -18,10 +20,10 @@ function toUrl(link) {
   try {
     const u = new URL(link); const parts = [u.hostname, ...u.pathname.split('/')].filter(Boolean);
     if (!parts.length) return BASE + '/';
-    if (parts[0] === 'ws' && parts[1]) return `${BASE}/ws-${parts[1].replace(/[^a-z]/g, '')}.html`;
+    if (parts[0] === 'ws' && /^[a-z0-9_-]+$/.test(parts[1] || '')) return `${BASE}/ws-${parts[1]}.html`;
     if (parts[0] === 'report') return BASE + '/report.html';
     if (parts[0] === 'refresh') return BASE + '/refresh';
-    if (/^ws-[a-z]+$/.test(parts[0])) return `${BASE}/${parts[0]}.html`;
+    if (/^ws-[a-z0-9_-]+$/.test(parts[0])) return `${BASE}/${parts[0]}.html`;
   } catch (e) {}
   return BASE + '/';
 }
@@ -64,6 +66,6 @@ if (!app.requestSingleInstanceLock()) app.quit();
 app.on('second-instance', (e, argv) => { const l = argv.find(a => /^(onco-)?portfolio:/.test(a)); go(l ? toUrl(l) : win ? win.webContents.getURL() : BASE + '/'); });
 app.on('open-url', (e, link) => { e.preventDefault(); go(toUrl(link)); });
 app.setAsDefaultProtocolClient('onco-portfolio'); app.setAsDefaultProtocolClient('portfolio');
-app.whenReady().then(() => { menu(); create(); });
+app.whenReady().then(() => { menu(); create(); setInterval(updateMenu, 10000); });
 app.on('activate', () => { if (!win) create(); });
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit(); });

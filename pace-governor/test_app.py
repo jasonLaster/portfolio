@@ -29,7 +29,7 @@ def exercise():
             server.regen()
             assert "No workstreams configured" in get("/")
             assert json.loads(get("/api/snapshot"))["workstreams"] == []
-            configure({"workstreams": [{"id":"sample","name":"Example & test","priority":1,"emoji":"🔎"}]})
+            configure({"workstreams": [{"id":"sample","name":"Example & test","priority":1,"short":"Obsolete","emoji":"🔎"}]})
             (ROOT / "milestones").mkdir()
             (ROOT / "milestones/sample.json").write_text(json.dumps({
                 "milestones": [{"name":"Demo","status":"done"}]
@@ -42,6 +42,8 @@ def exercise():
             assert server.overview_group({}, {"state":"run", "running":2}) == "Running"
             for key, label in (("paused","Paused"), ("closed","Closed"), ("pending","Queued"), ("snoozedUntil","Snoozed")):
                 assert server.overview_group({key:True}, {"state":"snooze","running":0}) == label
+                assert server.overview_group({key:True}, {"state":"snooze","running":1}) == "Running"
+            assert "Obsolete" not in page
             snap = json.loads(get("/api/snapshot"))
             assert snap["workstreams"][0]["label"] == "Example & test"
             assert snap["milestones"][0]["name"] == "Demo"
@@ -88,6 +90,16 @@ def exercise():
                     assert changes() != updated
                     assert 'id="streams-running"' in get("/")
                     run.assert_not_called()
+
+            configure({"workstreams":[{"id":"demo3","name":"Demo 3","paused":True,"priority":1}]})
+            assert server.regen(full=False)
+            with sqlite3.connect(server.DB) as db:
+                db.execute("update snapshots set ws='demo3', state='snooze', running=1")
+            assert 'id="streams-running"' in get("/")
+            assert '1 running · paused' in get("/")
+            assert '● 1 running · paused' in get("/ws-demo3.html")
+            configure({"workstreams":[{"id":"sample","name":"Renamed","priority":1}]})
+            assert server.regen(full=False)
 
             # Hold the first build while a second request joins it.
             from concurrent.futures import ThreadPoolExecutor

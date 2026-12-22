@@ -83,7 +83,7 @@ def sidebar(path):
             w = streams[key]
             target = f"/ws-{key}.html"
             expanded |= path == target
-            label = w.get("short") or w["name"]
+            label = w["name"]
             emoji = icons[key]
             if label.startswith(emoji): label = label[len(emoji):].strip()
             text = f"<span class='ws-icon' aria-hidden='true'>{markup.escape(emoji)}</span>{markup.escape(label)}"
@@ -166,14 +166,21 @@ def questions(rows, names):
     order = {"promote": 0, "stall": 1, "nudge": 2}
     qs.sort(key=lambda q: order[q[0].split(":")[0]])
     return qs[:3]
-def overview_group(settings, row):
+def planned_group(settings):
     # Paused, queued and snoozed share a snapshot code. Only the owner can close a stream.
     for flag, label in (("closed", "Closed"), ("paused", "Paused"), ("pending", "Queued"),
                         ("snoozedUntil", "Snoozed")):
         if settings.get(flag): return label
+    return None
+
+def overview_group(settings, row):
+    # A hold can coexist with an in-flight run. Keep the hold visible on the row.
+    if row and row["running"]: return "Running"
+    policy = planned_group(settings)
+    if policy: return policy
     if not row: return "Unknown"
     if row["state"] == "snooze": return "Snoozed"
-    return "Running" if row["running"] else "Idle"
+    return "Idle"
 
 
 def reshape_overview(html):
@@ -200,12 +207,16 @@ def reshape_overview(html):
         if r:
             running, opened = r["running"], r["open_threads"]
             order = (-running if group == "Running" else 0, r["priority"])
+            policy = planned_group(settings.get(wid, {}))
+            if running:
+                rw = re.sub(r"<td style='color:[^']+' title='[^']*'><b>.*?</b>",
+                            f"<td style='color:#16a34a' title='{running} running'><b>●</b>", rw, count=1)
             def state_text(match):
                 label = match[2]
                 if group in ("Paused", "Closed", "Queued"):
                     label = {"Paused": "paused by owner", "Closed": "closed by owner", "Queued": "not started"}[group]
                 if running:
-                    label = f"{running} running" if group == "Running" else f"{group.lower()} · {running} running"
+                    label = f"{running} running" + (f" · {policy.lower()}" if policy else "")
                 if (running or opened) and " open" not in label:
                     label += f" · {opened} open"
                 return match[1] + label + match[3]
@@ -257,6 +268,22 @@ def reshape_overview(html):
     return html
 def wrap(html, path, mtime=None):
     stamp = page_version(path)
+    match = re.fullmatch(r"/ws-([a-z0-9_-]+)\.html", path)
+    if match:
+        key = match[1]
+        stream = stream_settings().get(key)
+        row = snap_rows().get(key)
+        if stream:
+            title = markup.escape(stream["name"])
+            html = re.sub(r"<h1>.*?</h1>", lambda _: f"<h1>{title}</h1>", html, count=1)
+            html = re.sub(r"<title>.*?</title>", lambda _: f"<title>{title} · Portfolio</title>", html, count=1)
+        if row and row["running"]:
+            policy = planned_group(stream or {})
+            if policy:
+                html = html.replace(f">{policy} · Report updated ", ">Report updated ", 1)
+            status = f"● {row['running']} running" + (f" · {policy.lower()}" if policy else "")
+            html = re.sub(r"<span class='chip' style='color:[^']+'>[^<]+</span>",
+                          f"<span class='chip' style='color:#16a34a'>{status}</span>", html, count=1)
     html = rehead(html, mtime or time.time())
     if path in ('/', '/portfolio.html', ''): html = reshape_overview(html)
     css = open(os.path.join(CODE, "shell.css")).read()
@@ -369,7 +396,7 @@ def check_changes(path, manual):
             age = time.time() - file_version(os.path.join(GOV,"portfolio.html")) / 1e9
             changed = current != LAST_INPUTS
             # Debounce bursts of run starts without delaying source file edits.
-            interval = 30 if FAILED or current[:-1] == LAST_INPUTS[:-1] else 3
+            interval = 30 if FAILED else 3
             if (changed or age >= 600 or FAILED) and time.monotonic() - LAST_ATTEMPT >= interval:
                 if not regen(full=False): return {"failed": True}
         return {"version": page_version(path), "failed": FAILED and path != "/report.html"}
@@ -413,8 +440,13 @@ class H(http.server.BaseHTTPRequestHandler):
         if p == "/api/snapshot":
             c = sqlite3.connect(f"file:{DB}?mode=ro", uri=True); c.row_factory = sqlite3.Row
             last = c.execute("select max(ts) from snapshots").fetchone()[0]
-            labels = {w["id"]: w.get("short", w["name"]) for w in config()["workstreams"]}
-            rows = [dict(r, label=labels[r["ws"]]) for r in c.execute("select * from snapshots where ts=? order by priority", (last,)) if r["ws"] in labels]
+            streams = stream_settings()
+            rows = []
+            for r in c.execute("select * from snapshots where ts=? order by priority", (last,)):
+                if r["ws"] not in streams: continue
+                stream = streams[r["ws"]]
+                rows.append(dict(r, label=stream["name"], group=overview_group(stream, r),
+                                 policy=planned_group(stream)))
             ms = [dict(r) for r in c.execute("select * from milestones")]
             self.send(200, json.dumps({"ts": last, "workstreams": rows, "milestones": ms}), "application/json"); return
         name = os.path.basename(p)

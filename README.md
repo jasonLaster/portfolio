@@ -23,7 +23,7 @@ Set PORTFOLIO_PORT in both terminals if the port is in use. The app starts empty
 
 ## Local configuration
 
-Save a definition outside the checkout, for example in ~/portfolio-input.json. Use unique lowercase alphabetic IDs and numeric priorities. Lower numbers rank first. The overview sorts by running thread count and breaks ties by priority.
+Save a definition outside the checkout, for example in ~/portfolio-input.json. Use unique IDs beginning with a lowercase letter and containing lowercase letters, digits, underscores or hyphens and numeric priorities. Lower numbers rank first. Running work appears first even when a pause is recorded. The sidebar, Overview and Go menu use the configured name.
 
 ```json
 {
@@ -37,7 +37,7 @@ Save a definition outside the checkout, for example in ~/portfolio-input.json. U
 python3 pace-governor/storage.py ~/portfolio-input.json
 ```
 
-Refresh in the app or restart the server. Import replaces the full definition in SQLite. The input file is no longer needed after import. Optional workstream fields include short (menu label), groups (T3 group names), titles (title regexes), git (commit subject regex), managers (pairs of label and thread ID), facts (pairs of label and value) and brief (progress text). Top-level env and managerThread enable the T3 manager link. Use trusted inputs only.
+Refresh in the app or restart the server. Import replaces the full definition in SQLite. The input file is no longer needed after import. Optional workstream fields include emoji (sidebar icon), groups (T3 group names), titles (title regexes), git (commit subject regex), managers (pairs of label and thread ID), facts (pairs of label and value) and brief (progress text). Top-level env and managerThread enable the T3 manager link. Use trusted inputs only.
 
 State lives under ~/.portfolio by default. Set PORTFOLIO_HOME to an absolute directory to isolate another installation. Use the same setting for every Python command.
 
