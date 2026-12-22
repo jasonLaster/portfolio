@@ -29,7 +29,7 @@ def exercise():
             server.regen()
             assert "No workstreams configured" in get("/")
             assert json.loads(get("/api/snapshot"))["workstreams"] == []
-            configure({"workstreams": [{"id":"sample","name":"Example & test","priority":1}]})
+            configure({"workstreams": [{"id":"sample","name":"Example & test","priority":1,"emoji":"🔎"}]})
             (ROOT / "milestones").mkdir()
             (ROOT / "milestones/sample.json").write_text(json.dumps({
                 "milestones": [{"name":"Demo","status":"done"}]
@@ -45,7 +45,11 @@ def exercise():
             snap = json.loads(get("/api/snapshot"))
             assert snap["workstreams"][0]["label"] == "Example & test"
             assert snap["milestones"][0]["name"] == "Demo"
-            assert "Example &amp; test" in get("/ws-sample.html")
+            assert '<details class="ws-group">' in page
+            assert "🔎" in page
+            selected = get("/ws-sample.html")
+            assert "Example &amp; test" in selected
+            assert '<details class="ws-group" open>' in selected
             report = get("/report.html")
             assert "Pace report" in report and "Early depletion risk" in report
             assert "Auto · 5 min" in report

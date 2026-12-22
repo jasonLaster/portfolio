@@ -14,19 +14,81 @@ def dot(state):
     if state == "snooze": return f"<svg class=dot viewBox='0 0 12 12'><path d='M8.6 7.6A4 4 0 0 1 4.4 3.4a4 4 0 1 0 4.2 4.2z' fill='#8a8f98'/></svg>"
     if state == "stall": return f"<svg class=dot viewBox='0 0 12 12'><circle cx='6' cy='6' r='5' fill='none' stroke='{c}' stroke-width='1.5'/><path d='M6 3.3v3.2M6 8.3v.3' stroke='{c}' stroke-width='1.4'/></svg>"
     return f"<svg class=dot viewBox='0 0 12 12'><circle cx='6' cy='6' r='5' fill='none' stroke='{c}' stroke-width='1.5' stroke-dasharray='2 2'/></svg>"
+from storage import threads
+GROUP_ORDER = ("Running", "Idle", "Closed", "Paused", "Snoozed", "Queued", "Unknown")
+ICON_EMOJI = {"layers":"🗂️", "test-tubes":"🧪", "refresh-cw":"🔄", "megaphone":"📣",
+              "flask-conical":"⚗️", "gauge":"🎛️", "sigma":"∑", "database":"🗄️"}
+FALLBACKS = {}
+def stream_settings():
+    settings = {w["id"]: w for w in config()["workstreams"]}
+    return settings
+
+def stream_icons(settings):
+    icons = {}
+    managers = {w["managers"][0][1]: key for key, w in settings.items() if w.get("managers")}
+    groups = {}
+    wanted = {g for w in settings.values() for g in w.get("groups", [])}
+    try:
+        db = threads()
+        try:
+            ids = ",".join("?" for _ in managers)
+            names = ",".join("?" for _ in wanted)
+            query = f"""select thread_id,title,json_extract(payload_json,'$.group')
+                from orchestration_v2_projection_threads where deleted_at is null
+                and (thread_id in ({ids}) or json_extract(payload_json,'$.group.name') in ({names}))
+                order by updated_at desc"""
+            for tid, title, raw in db.execute(query, [*managers, *wanted]):
+                if tid in managers:
+                    prefix = (title or "").split(maxsplit=1)
+                    if prefix and len(prefix[0]) <= 12 and re.match(r"[🀀-🫿☀-➿]", prefix[0]):
+                        icons[managers[tid]] = prefix[0]
+                if raw:
+                    group = json.loads(raw)
+                    icon = group.get("icon") or {}
+                    if not isinstance(icon, dict): continue
+                    emoji = ICON_EMOJI.get(icon.get("name")) or icon.get("emoji")
+                    if emoji: groups.setdefault(group.get("name"), emoji)
+        finally:
+            db.close()
+    except (sqlite3.Error, ValueError):
+        pass
+    for key, w in settings.items():
+        match = next((groups[g] for g in w.get("groups", []) if g in groups), None)
+        icons[key] = w.get("emoji") or icons.get(key) or match or FALLBACKS.get(key, "📁")
+    return icons
+
 def sidebar(path):
     settings = config()
     manager = ""
     if settings.get("managerThread") and settings.get("env"):
         target = "/".join(urllib.parse.quote(settings[k], safe="") for k in ("env","managerThread"))
         manager = f"<a class='it' href='t3code://threads/{target}'>Ask the manager ↗</a>"
-    SHORT = {w["id"]: markup.escape(w.get("short",w["name"])) for w in settings["workstreams"]}
-    try:
-        c = sqlite3.connect(f"file:{DB}?mode=ro", uri=True); last = c.execute("select max(ts) from snapshots").fetchone()[0]
-        rows = c.execute("select ws, priority, state from snapshots where ts=? order by priority", (last,)).fetchall()
-    except Exception: rows = []
+    streams = stream_settings()
+    icons = stream_icons(streams)
+    rows = snap_rows()
+    last = max((r["ts"] for r in rows.values()), default=time.time())
     it = lambda href, label, n, st, on: f"<a class='it{' on' if on else ''}' href='{href}'>{dot(st) if st else ''}<span class=grow>{label}</span><span class=n>{n}</span></a>"
-    ws = "".join(it(f"/ws-{w}.html", SHORT.get(w, w), p, st, path == f"/ws-{w}.html") for w, p, st in rows if w in SHORT)
+    grouped = {label: [] for label in GROUP_ORDER}
+    for key, row in rows.items():
+        if key not in streams: continue
+        group = overview_group(streams[key], row)
+        grouped[group].append((-row["running"] if group == "Running" else 0, row["priority"], key))
+    ws = ""
+    for group, items in grouped.items():
+        if not items: continue
+        links = ""
+        expanded = group == "Running"
+        for _, priority, key in sorted(items):
+            w = streams[key]
+            target = f"/ws-{key}.html"
+            expanded |= path == target
+            label = w.get("short") or w["name"]
+            emoji = icons[key]
+            if label.startswith(emoji): label = label[len(emoji):].strip()
+            text = f"<span class='ws-icon' aria-hidden='true'>{markup.escape(emoji)}</span>{markup.escape(label)}"
+            links += it(target, text, priority, None, path == target)
+        ws += f"""<details class="ws-group"{' open' if expanded else ''}>
+<summary>{group}<span>{len(items)}</span></summary>{links}</details>"""
     return f"<nav class=sb><div class=navbtns><button onclick='history.back()' title='Back'>←</button><button onclick='history.forward()' title='Forward'>→</button></div><a class=brand href='/'>{LOGO}Portfolio</a><h6>Views</h6>{it('/', 'Overview', '', None, path in ('/', '/portfolio.html'))}{it('/report.html', 'Quota & pace', '', None, path == '/report.html')}{it('/changelog.html', 'Changelog', '', None, path == '/changelog.html')}<h6>Workstreams</h6>{ws}<div class=grow></div>{manager}<div class=foot><span class=ago data-ts='{int(last or time.time())}'>Updated …</span> · <a href='/refresh' style='color:inherit'>Refresh</a></div></nav>"
 CSS = open(os.path.join(CODE, "shell.css")).read() if os.path.exists(os.path.join(CODE, "shell.css")) else ""
 
@@ -125,7 +187,7 @@ def reshape_overview(html):
     settings = {w["id"]: w for w in streams}
     t0 = html.index("<table>", html.index(s1.group(0))); t1 = html.index("</table>", t0)
     tbl = html[t0:t1]; head_end = tbl.index("</tr>") + 5
-    groups = {k: [] for k in ("Running", "Idle", "Closed", "Paused", "Snoozed", "Queued", "Unknown")}
+    groups = {k: [] for k in GROUP_ORDER}
     names = {}
     for rw in re.findall(r"<tr>.*?</tr>", tbl[head_end:], re.S):
         m = re.search(r"href='ws-([\w-]+)\.html'>(.*?)</a>", rw)

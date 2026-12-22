@@ -120,3 +120,15 @@ td.risk{min-width:162px;vertical-align:middle!important}
 .stream-heading button[aria-expanded=true]::before{transform:translateY(-1px) rotate(45deg)}
 .stream-heading span{color:var(--mut);font-weight:400;font-variant-numeric:tabular-nums}
 tbody[id^="streams-"] td:nth-child(2) .dim{white-space:normal;max-width:16ch;min-width:11ch}
+
+/* Workstream navigation */
+.sb .ws-group{flex:none;-webkit-app-region:no-drag}
+.ws-group summary{display:flex;align-items:center;gap:7px;cursor:pointer;padding:6px 8px;border-radius:6px;font-weight:500;font-size:12px}
+.ws-group summary:hover{background:var(--hov)}
+.ws-group summary::before{content:"";width:5px;height:5px;border:solid var(--mut);border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);margin:0 3px}
+.ws-group[open] summary::before{transform:translateY(-1px) rotate(45deg)}
+.ws-group summary span{font-size:11px;color:var(--mut)}
+.sb .ws-group a.it{padding-left:18px}
+.ws-group a .grow{display:flex;align-items:center;gap:8px;min-width:0;overflow-wrap:anywhere}
+.ws-icon{flex:0 0 16px;text-align:center;font-size:14px;line-height:1}
+.sb .ws-group .n{width:16px}
