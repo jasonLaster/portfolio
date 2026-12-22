@@ -9,6 +9,7 @@
     "playwright": "^1.66.1"
   },
   "scripts": {
-    "test:writers": "node --test rehearsal.mjs"
+    "test:writers": "node --test rehearsal.mjs",
+    "test:handoff": "python3 -B local_handoff.py"
   }
 }
