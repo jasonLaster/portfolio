@@ -36,7 +36,8 @@ def exercise():
             }))
             page = get("/refresh")
             assert page.index("<h2>Workstreams") < page.index("<h2>Governor's read")
-            assert 'id="streams-idle"' in page
+            assert 'id="streams-idle" hidden' in page
+            assert 'aria-expanded="false" aria-controls="streams-idle"' in page
             assert 'id="streams-closed"' not in page
             assert server.overview_group({}, {"state":"run", "running":2}) == "Running"
             for key, label in (("paused","Paused"), ("closed","Closed"), ("pending","Queued"), ("snoozedUntil","Snoozed")):

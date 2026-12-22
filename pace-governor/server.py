@@ -156,10 +156,12 @@ def reshape_overview(html):
     for label, items in groups.items():
         if not items: continue
         target = "streams-" + label.lower()
+        expanded = label == "Running"
+        hidden = "" if expanded else " hidden"
         tbl2 += f"""<tbody class="stream-heading"><tr><th colspan="{span}">
-<button type="button" aria-expanded="true" aria-controls="{target}"
+<button type="button" aria-expanded="{str(expanded).lower()}" aria-controls="{target}"
  onclick="const rows=document.getElementById(this.getAttribute('aria-controls'));rows.hidden=!rows.hidden;this.setAttribute('aria-expanded',String(!rows.hidden))">
-{label} <span>{len(items)}</span></button></th></tr></tbody><tbody id="{target}">"""
+{label} <span>{len(items)}</span></button></th></tr></tbody><tbody id="{target}"{hidden}>"""
         tbl2 += "".join(rw for _, rw in sorted(items, key=lambda item: item[0])) + "</tbody>"
     html = html[:t0] + tbl2 + html[t1:]
     # governor cards -> readable blocks
