@@ -1,6 +1,7 @@
 """Encrypted single-publisher bridge. Run once per minute on the collector Mac."""
 import base64, gzip, hashlib, hmac, json, os, re, secrets, sqlite3, sys, time
 import urllib.request
+from contextlib import closing
 import gate
 from pathlib import Path
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -104,17 +105,97 @@ def capture(backup, desktop=None):
     return state
 
 
-def sync(backup=None):
+def sync(backup=None, adopt=None):
+    publisher = HOME / "publisher"
+    journal = HOME / "ownership.db"
+    if not (publisher.exists() or journal.exists() or adopt):
+        return publish(backup)
+    # Hold this machine's lock across capture and acknowledgement. The Convex
+    # transaction is the cross-machine boundary, even for copied local journals.
+    import fcntl
+    with (HOME / "publish.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        credential = publisher.read_text().strip()
+        if not re.fullmatch("[a-f0-9]{64}", credential):
+            raise ValueError("Invalid publisher credential")
+        with closing(sqlite3.connect(journal)) as db:
+            db.execute("PRAGMA synchronous=FULL")
+            db.execute("CREATE TABLE IF NOT EXISTS binding(id INTEGER PRIMARY KEY, document TEXT NOT NULL)")
+            return publish(backup, db, credential, adopt)
+
+
+def publish(backup, db=None, credential=None, adopt=None):
     owner = (HOME / "owner").read_text()
     key = AESGCM(bytes.fromhex(sha("data:" + owner)))
     url = (HOME / "site").read_text() + "/snapshot"
 
-    def request(body=None, block=""):
-        token = (HOME / "writer").read_text() if body else sha("read:" + owner)
-        req = urllib.request.Request(url + ("?block=" + block if block else ""), json.dumps(body).encode() if body else None,
-                                     {"Authorization": "Bearer " + token})
+    binding = None
+    if db is not None:
+        row = db.execute("SELECT document FROM binding WHERE id=1").fetchone()
+        if adopt:
+            if row:
+                raise RuntimeError("Archive the reconciled local journal before a new binding")
+            epoch, version = adopt
+            binding = dict(epoch=int(epoch), sequence=0, version=version, site=url,
+                           publisherHash=sha(credential), pending=None)
+        elif row:
+            binding = json.loads(row[0])
+        else:
+            raise RuntimeError("Explicit adoption required")
+        if binding["site"] != url or binding["publisherHash"] != sha(credential):
+            raise RuntimeError("Publisher binding mismatch")
+
+    def save():
+        with db:
+            db.execute("INSERT OR REPLACE INTO binding VALUES (1,?)", (json.dumps(binding),))
+
+    def request(body=None, block="", probe=False):
+        write = body is not None
+        token = (HOME / "writer").read_text() if write else sha("read:" + owner)
+        headers = {"Authorization": "Bearer " + token}
+        if binding and write:
+            headers.update({"X-Portfolio-Publisher":credential, "X-Portfolio-Epoch":str(binding["epoch"]),
+                            "X-Portfolio-Sequence":str(binding["sequence"])})
+        query = "?probe" if probe else "?block=" + block if block else ""
+        req = urllib.request.Request(url + query, json.dumps(body).encode() if write else None, headers)
         with urllib.request.urlopen(req, timeout=25) as response:
             return json.load(response) if response.status == 200 else None
+
+    def check_position():
+        if request({}, probe=True) != {k:binding[k] for k in ("epoch","sequence","version")}:
+            raise RuntimeError("Publisher position diverged. Reconcile before continuing.")
+
+    def authenticate(packet):
+        version = packet["version"]
+        blob = base64.b64decode(packet["data"], validate=True)
+        raw = gzip.decompress(key.decrypt(blob[:12], blob[12:], version.encode()))
+        if not hmac.compare_digest(hmac.new(owner.encode(), raw, "sha256").hexdigest(), version):
+            raise RuntimeError("Invalid publisher packet")
+        return json.loads(raw)
+
+    def deliver():
+        # Replay the *exact* ciphertext and identity after any ambiguous failure.
+        # Never replace the saved parent with one obtained from a fresh read.
+        operation = binding["pending"]
+        if operation["previous"] != binding["version"]:
+            raise RuntimeError("Journal parent mismatch")
+        authenticate(operation)
+        request(operation)
+        seen = request()
+        if not seen or any(seen[k] != operation[k] for k in ("version","data")):
+            raise RuntimeError("Pending publication no longer current")
+        binding.update(sequence=binding["sequence"]+1, version=seen["version"], pending=None)
+        check_position()
+        save()
+        return seen
+
+    if binding:
+        if binding["pending"]:
+            deliver()
+        check_position()
+        if adopt:
+            save()
+            return
 
     # The collector may refresh between the SQLite read and the HTML audit.
     # Retry from scratch, never publish a mix of generations.
@@ -127,6 +208,12 @@ def sync(backup=None):
                 raise
             time.sleep(2)
     old = request()
+    previous = old["version"] if old else ""
+    if binding and binding["version"] != previous:
+        raise RuntimeError("Captured generation has a stale parent")
+    if binding and old and state["view"]["ts"] < authenticate(old)["view"]["ts"]:
+        raise RuntimeError("Snapshot timestamp regressed")
+
     def encode(value):
         return json.dumps(value, separators=(",", ":"), allow_nan=False).encode()
 
@@ -173,15 +260,24 @@ def sync(backup=None):
 
     raw = encode(state)
     version = digest(raw)
-    previous = old["version"] if old else ""
     if version != previous:
-        request(dict(data=seal(raw, version), version=version, previous=previous))
-        old = request()
+        operation = dict(data=seal(raw, version), version=version, previous=previous)
+        if binding:
+            binding["pending"] = dict(operation, operation=secrets.token_hex(32))
+            save()
+            old = deliver()
+        else:
+            request(operation)
+            old = request()
+    elif binding:
+        check_position()
     if old["version"] != version:
         raise RuntimeError("Concurrent publication")
     size = verify(old, version, raw)
     receipt = dict(version=version, verified=int(time.time()), bytes=size, site=url,
                    counts=counts, streams=len(state["view"]["workstreams"]), verifiedBlocks=checked)
+    if binding:
+        receipt.update(epoch=binding["epoch"],sequence=binding["sequence"])
     tmp = HOME / f"{os.getpid()}.tmp"
     tmp.write_text(json.dumps(receipt))
     tmp.replace(cache)
@@ -194,6 +290,10 @@ if __name__ == "__main__":
     os.umask(0o077)
     if sys.argv[1:2] == ["init"]:
         init(sys.argv[2])
+    elif sys.argv[1:2] == ["--adopt"]:
+        if len(sys.argv) != 4:
+            sys.exit("Usage: sync.py --adopt EPOCH HEAD_VERSION")
+        sync(adopt=sys.argv[2:])
     else:
         backup = None
         if "--backup" in sys.argv:

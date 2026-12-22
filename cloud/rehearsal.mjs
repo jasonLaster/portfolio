@@ -5,7 +5,9 @@ import { DatabaseSync } from "node:sqlite";
 import { createHash, createHmac, createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { gzipSync, gunzipSync } from "node:zlib";
 import { registerHooks } from "node:module";
-import { execFileSync } from "node:child_process";
+import { anyApi } from "convex/server";
+import { createInterface } from "node:readline";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync, rmSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -87,7 +89,7 @@ function backend(t) {
     assert.ok(files, "missing recovery block");
     return { version: head.version, manifest, files };
   }
-  return { request, read, checkpoint };
+  return { request, read, checkpoint, db };
 }
 
 const scripts = fileURLToPath(new URL("../pace-governor/", import.meta.url));
@@ -373,3 +375,208 @@ test("standalone collector retries, missing inputs and explicit retirement", (t)
     [collect, collect + 1, collect + 2],
   );
 });
+
+// Bridge the real Python publisher to convex-test over private pipes. Every
+// launch starts a new Python process with only the disposable journal retained.
+function machine(root, credential) {
+  const home = mkdtempSync(join(root, "machine-"));
+  writeFileSync(join(home, "disposable-fixture"), "");
+  const dir = join(home, ".portfolio-cloud");
+  mkdirSync(dir);
+  for (const [file, text] of Object.entries({
+    site: "https://fixture.invalid",
+    writer,
+    owner,
+    publisher: credential,
+  }))
+    writeFileSync(join(dir, file), text);
+  return home;
+}
+async function publishFixture(db, home, revision, { adopt, intercept } = {}) {
+  const script = fileURLToPath(new URL("./publisher_fixture.py", import.meta.url));
+  const child = spawn(
+    "python3",
+    ["-B", script, revision, ...(adopt ? [String(adopt.epoch), adopt.version] : [])],
+    { cwd: home, env: { PATH: process.env.PATH, HOME: home, PYTHONNOUSERSITE: "1" } },
+  );
+  const exit = new Promise((resolve, reject) => {
+    child.once("error", reject);
+    child.once("close", (code, signal) => resolve(signal || code));
+  });
+  child.stderr.resume();
+  try {
+    for await (const line of createInterface({ input: child.stdout })) {
+      const { path, method, headers, body } = JSON.parse(line);
+      const send = () => db.fetch(path, { method, headers, ...(body ? { body } : {}) });
+      const response = intercept ? await intercept({ path, method, headers, body, send }) : await send();
+      if (!response) {
+        child.kill("SIGKILL");
+        break;
+      }
+      child.stdin.write(JSON.stringify({ status: response.status, body: await response.text() }) + "\n");
+    }
+    return await exit;
+  } finally {
+    if (child.exitCode === null) child.kill();
+  }
+}
+const status = (db) => db.query(anyApi.store.status, {});
+const acquire = (db, pos, key) =>
+  db.mutation(anyApi.store.takeover, { ...pos, publisherHash: sha(key) });
+function post(db, key, pos, body, path = "/snapshot") {
+  return db.fetch(path, {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer " + writer,
+      "X-Portfolio-Publisher": key,
+      "X-Portfolio-Epoch": String(pos.epoch),
+      "X-Portfolio-Sequence": String(pos.sequence),
+    },
+    body: JSON.stringify(body),
+  });
+}
+
+test("production publisher survives interruption and lost acknowledgements without rebasing", async (t) => {
+  const root = mkdtempSync(join(tmpdir(), "portfolio-fencing-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const { db, read, request } = backend(t);
+  const a = sha("synthetic A"),
+    b = sha("synthetic B"),
+    c = sha("synthetic rollback");
+  const mac = machine(root, a);
+  const empty = await status(db);
+  const initial = await acquire(db, empty, a);
+  await assert.rejects(acquire(db, empty, b), /Stale takeover/);
+  assert.equal(await publishFixture(db, mac, "bind", { adopt: initial }), 0);
+  const heads = [];
+  const interrupt = async ({ path, method, body, send }) => {
+    if (path === "/snapshot" && method === "POST") {
+      heads.push(body);
+      if (heads.length === 1) return null;
+      if (heads.length === 2) {
+        assert.equal((await send()).status, 204);
+        return null;
+      }
+    }
+    return send();
+  };
+  for (const revision of ["one", "discarded"]) {
+    assert.equal(await publishFixture(db, mac, revision, { intercept: interrupt }), "SIGKILL");
+    assert.equal((await status(db)).sequence, heads.length - 1);
+  }
+  assert.equal(await publishFixture(db, mac, "one", { intercept: interrupt }), 0);
+  assert.ok(heads.length === 3 && heads.every((h) => h === heads[0]));
+  const accepted = await status(db);
+  assert.equal(accepted.sequence, 1);
+  const packet = await read();
+  const decoded = open(packet);
+  assert.equal(decoded.archive.snapshots.length, 8);
+  assert.equal(decoded.archive["history.jsonl"].length, 5);
+  assert.equal(JSON.parse(decoded.files["prd.json"]).revision, "one");
+  assert.equal((await read(decoded.archive.snapshots[0])).length, 2000);
+  const original = JSON.parse(heads[0]);
+  assert.equal((await post(db, a, initial, { ...original, data: "changed" })).status, 409);
+  assert.equal((await post(db, a, accepted, { ...original, previous: accepted.version })).status, 409);
+  assert.equal((await request({ ...original, previous: accepted.version })).status, 409);
+  assert.equal((await request({ data: "legacy" }, sha("block"))).status, 409);
+  assert.equal(await publishFixture(db, mac, "older"), 42);
+
+  // The old machine has already passed its preflight. Transfer ownership
+  // between capture and its fresh GET, keeping the head version unchanged.
+  let next;
+  const transfer = async ({ method, path, send }) => {
+    if (!next && method === "GET" && path === "/snapshot") next = await acquire(db, accepted, b);
+    return send();
+  };
+  assert.equal(await publishFixture(db, mac, "stale", { intercept: transfer }), 109);
+  assert.deepEqual(await status(db), next);
+  assert.equal(
+    (await post(db, a, next, { data: "bad" }, "/snapshot?block=" + sha("stale"))).status,
+    409,
+  );
+  assert.equal((await post(db, a, initial, original)).status, 409);
+  const other = machine(root, b);
+  assert.equal(await publishFixture(db, other, "bind", { adopt: next }), 0);
+  assert.equal(await publishFixture(db, other, "two"), 0);
+  assert.equal(await publishFixture(db, mac, "still stale"), 109);
+  const second = await status(db);
+  assert.equal(second.sequence, 1);
+  assert.equal(JSON.parse(open(await read()).files["prd.json"]).revision, "two");
+  await assert.rejects(acquire(db, second, a), /fresh publisher/);
+
+  // Return authority to the first host under a new epoch and fresh key.
+  // Keep its unresolved outbox for review instead of replaying it as current.
+  const rollback = await acquire(db, second, c);
+  assert.equal(rollback.version, second.version);
+  const restored = machine(root, c);
+  assert.equal(await publishFixture(db, restored, "bind", { adopt: rollback }), 0);
+  assert.equal(await publishFixture(db, restored, "two"), 0);
+  assert.deepEqual(await status(db), rollback);
+  assert.equal(await publishFixture(db, other, "revoked"), 109);
+  assert.equal(await publishFixture(db, restored, "three"), 0);
+  assert.equal((await status(db)).epoch, 3);
+  assert.equal((await status(db)).sequence, 1);
+});
+
+test("concurrent publishers, duplicate operation receipts and ABA protection", async (t) => {
+  const { db, read } = backend(t);
+  const key = sha("synthetic concurrent");
+  const start = await acquire(db, await status(db), key);
+  const make = (value, previous, id) => ({ ...seal({ value }), previous, operation: sha(id) });
+  const initial = make("A", "", "seed");
+  const duplicates = await Promise.all([post(db, key, start, initial), post(db, key, start, initial)]);
+  assert.deepEqual(
+    duplicates.map((r) => r.status),
+    [204, 204],
+  );
+  const pos = await status(db);
+  assert.equal(pos.sequence, 1);
+  const contenders = ["B", "C"].map((x) => make(x, pos.version, x));
+  const results = await Promise.all(contenders.map((h) => post(db, key, pos, h)));
+  assert.deepEqual(results.map((r) => r.status).sort(), [204, 409]);
+  const winner = await status(db);
+  assert.equal(winner.sequence, 2);
+  assert.equal((await post(db, key, start, initial)).status, 204);
+  assert.deepEqual(await status(db), winner);
+  assert.equal((await post(db, key, winner, make("A", winner.version, "back"))).status, 204);
+  assert.equal((await read()).version, pos.version);
+  assert.equal((await post(db, key, pos, make("stale", pos.version, "late"))).status, 409);
+  assert.equal((await status(db)).sequence, 3);
+});
+
+test(
+  "two Python publishers sharing a copied binding cannot silently rebase",
+  { timeout: 20000 },
+  async (t) => {
+    const root = mkdtempSync(join(tmpdir(), "portfolio-clones-"));
+    t.after(() => rmSync(root, { recursive: true, force: true }));
+    const { db, read } = backend(t);
+    const key = sha("copied fixture");
+    const pos = await acquire(db, await status(db), key);
+    const homes = [machine(root, key), machine(root, key)];
+    for (const home of homes) assert.equal(await publishFixture(db, home, "bind", { adopt: pos }), 0);
+    // Force both publishers past capture and archive readback before either CAS.
+    let arrivals = 0,
+      release;
+    const ready = new Promise((resolve) => {
+      release = resolve;
+    });
+    const barrier = async ({ path, method, send }) => {
+      if (path === "/snapshot" && method === "POST") {
+        if (++arrivals === 2) release();
+        await ready;
+      }
+      return send();
+    };
+    const results = await Promise.all(
+      homes.map((home, i) => publishFixture(db, home, "job" + i, { intercept: barrier })),
+    );
+    assert.equal(arrivals, 2);
+    assert.deepEqual([...results].sort(), [0, 109]);
+    const winning = await status(db);
+    assert.equal(winning.sequence, 1);
+    assert.equal(JSON.parse(open(await read()).files["prd.json"]).revision, "job" + results.indexOf(0));
+    assert.equal(await publishFixture(db, homes[results.indexOf(109)], "retry"), 109);
+    assert.deepEqual(await status(db), winning);
+  },
+);
