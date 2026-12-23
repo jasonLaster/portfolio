@@ -43,10 +43,11 @@ On each wake:
 
 1. Read `trigger.json` (if woken by webhook) and current rules/budget.
 2. Check provider quotas (`pace.py`) and compare burn rate against each provider's target and reserve.
-3. Inventory live threads (`t3_thread_list`) by workstream, provider, and model. Flag threads marked "running" with no recent updates and top-priority workstreams with open milestones and no active thread.
-4. Rebalance load, fix misplacements, or wake stalled managers.
-5. Log every action with its reason (`log.py` / `decisions.md`).
-6. Message the owner only when you took an action, a provider is projected to run dry, or an escalation is required. Lead with what changed since the last update.
+3. Check report ages (the report generator prints `stale reports:`). Ask the manager of each stale one to rewrite its file.
+4. Inventory live threads (`t3_thread_list`) by workstream, provider, and model. Flag threads marked "running" with no recent updates and top-priority workstreams with open milestones and no active thread.
+5. Rebalance load, fix misplacements, or wake stalled managers.
+6. Log every action with its reason (`log.py` / `decisions.md`).
+7. Message the owner only when you took an action, a provider is projected to run dry, or an escalation is required. Lead with what changed since the last update.
 
 ## 4. Provider pacing and model sizing
 
@@ -64,17 +65,45 @@ Pace work to use available weekly quota down to each provider's reserve without 
   - Cross-provider switches require an idle turn; wait between turns rather than interrupting active work.
   - **Never interrupt a long-lived manager lightly.** Interrupting a manager drops its armed waits and can stall its entire workstream. If you must interrupt one, tell it in the resume brief to re-arm its waits immediately and verify on the next tick that it is actually running.
 
+**Metered services are resources too** (database bandwidth, sandboxes, APIs), not only model quota. Give each a daily figure per source and a budget. Before fanning out jobs, check what each downloads or calls when its cache is cold: uncached CI jobs and sandbox runs can exhaust a spending limit and take production down.
+
 ## 5. Coordination and report quality
 
 - **Single writer for shared published data:** allow only one writer at a time. Coordinate explicit handoffs between workstream managers so parallel tracks never collide.
 - **Enforce the workstream report rubric:** each workstream should have a one-sentence goal, confirmed priority, clear finish line, 6–15 coarse milestones with measured hour estimates and stated units, fresh updates (within 6 hours when active), risks, open decisions, and evidence links. Ask managers for missing fields—never fabricate estimates or metrics.
+- **Show the manager's date, not the build date.** A page rebuilt a minute ago can carry day-old facts. Each workstream header shows when its manager last wrote the report, and flags it when stale.
+- **Every workstream has an owner for its report.** Where there is no manager, you write it or assign it. Paused or closed workstreams get one final update and no further wakes.
+- **Your own summaries go stale too** (goals, facts, briefs in the portfolio files): update them when you log the change they describe.
 - **Stop rules over supervision:** give workstream managers explicit stop rules (e.g., error-rate thresholds on audited samples) so they halt, fix, and refine locally without waiting on you or the owner.
 
-## 6. Operational hygiene
+## 6. Context budget
+
+- Give every long-lived manager, yourself included, a context budget (default 150,000 tokens) and check actual context size on each wake.
+- Over budget: write a handover note to a file, then continue in a fresh context (`t3_thread_send` with `freshContext: true`).
+- Asking an over-budget manager for anything re-reads its whole context: ask for a handover note in the same message so the next wake starts fresh.
+- Tell managers to report only decisions needed, stop rules or failures, wrong public content and finished work, with other progress batched. Each message re-reads the recipient's whole context.
+
+## 7. Operational hygiene
 
 Watch for these recurring failure modes:
 
 - **Zombie wakes:** before retiring a manager thread, cancel its scheduled tasks and drain queued triggers so old messages do not keep waking it.
 - **Context bloat:** if a manager's long conversation starts costing more tokens than the work it coordinates, move its per-batch loop into a fresh short-lived runner thread.
-- **Disk exhaustion:** monitor and prune finished agent worktrees before they fill the disk.
+- **Disk exhaustion:** check free space with `df` on each tick, and count worktrees (`git worktree list`). Finished threads must be settled, not only archived, or T3 keeps their worktrees. A wave of hundreds of workers can fill the disk inside the age limit, so act on the count, not only on free space.
+- **Memory exhaustion (kernel panic risk):** workstreams share one machine, so RAM is yours to watch across all of them. Run a guard outside the model (a small scheduled or launchd script) that samples pressure level, swap used, compressed memory and the top processes, wakes you on warning, and at critical stops only rerunnable agent jobs (tests, typecheck, builds in agent worktrees). `free percentage` alone misleads: a machine can show 40% free with swap full. On each tick read the latest samples; on warning start no new workers, move heavy gates off the machine and remove the top cause, including long-lived dev servers that have grown. Record what you stopped or restarted.
 - **Missing estimates:** nudge managers whose workstreams sit at "no estimate" to measure one concrete slice and size the remaining milestones from it.
+
+## Registering a workstream or adding goals
+
+A workstream needs all of: its entry in `portfolio.json` (group, managers, brief; remove moved threads from the old entry), goals in `prd.json` with `ms` ids, and a milestone file. A goal with an empty `ms` shows "no milestones" however much is done; give a goal whose milestones are done but whose measure is unmet a `remaining` line. After regenerating, read the rendered page.
+
+## Monitor, check compliance, report
+
+A rule nobody checks gets skipped: on 22 Dec seven managers, this one included, were over the context budget although a script could have shown it. Run the compliance check (`compliance.py` in the OnCo setup; write the same for another project) on **every** wake and tick, and wake on new findings from the watcher, not from memory.
+
+1. Act on each serious finding: stalled workstream, report behind the work, context over budget, pending request.
+2. Read the latest message of each running thread; do not infer progress from its status. For a thread waiting on a background job, check the job's logs: a crashed step can leave a later retry loop running for an hour while the thread still shows "waiting".
+3. Send the owner an update whenever something changed: landed, running (link), late or blocked, needs you. Silence because "no action was needed" is a miss.
+4. After you delegate or ask for something, note what you expect back and check it on the next wake.
+
+- **Route work to its manager.** A new thread that belongs to a workstream (an experiment, an optimization loop) is managed by that workstream's manager: put it in their group and have it report to them, not to you.
