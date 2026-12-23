@@ -24,3 +24,9 @@ __pycache__/
 !/cloud/*.py
 !/cloud/*.mjs
 !/cloud/README.md
+!/skills/report-design/*.md
+!/skills/report-design/*.css
+!/skills/report-design/*.html
+!/skills/report-design/*.py
+!/skills/report-design/*.sh
+!/skills/report-design/*.cjs

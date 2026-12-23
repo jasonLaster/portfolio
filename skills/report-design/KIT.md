@@ -1,0 +1,40 @@
+# Parts already installed in the app
+Tokens (light and dark handled for you): `--bg --raise --ink --ink2 --ink3 --line --track --live --live-ink --live-wash --warn --over`, type `--t-title 20 --t-lead 17 --t-body 14 --t-small 13 --t-meta 12 --t-min 11`, space `--s1 4 --s2 8 --s3 12 --s4 16 --s5 24 --s6 40`, corners `--r 6 --r-bar 3`. Never write a raw colour.
+
+| Part | Markup | Use for |
+|---|---|---|
+| Lead | `p.lead`, then an optional `p.s` | The finding, at most 40 words |
+| Ask | `ul.ask-list > li > b + span.s + span.m` | Something only the owner can do |
+| Section | `section > h2` with an optional `span.m` at the right | Every block. A hairline, never a box |
+| Two columns | `div.two` | Falls to one column at 1180 px and under |
+| Share bar | `div.bar > i.done / i.live / i.est / i` with `style="flex:N"` | Parts of one whole. `.thin` for 6 px, `.cap` to draw the limit |
+| Key | `div.key > div > b + span.m > span.sw.done` | Numbers for a bar when labels do not fit on it |
+| Rows | `ul.rows.ms > li` (shape, text, note) | Milestones |
+| Changes | `ul.rows.chg.nows > li > time + span.v + span.x` | One verb each |
+| Risks | `ul.risks > li` | Plain sentences |
+| Depth | `details.more > summary` | Anything past the first minute |
+| Small, meta | `.s` 13 px, `.m` 12 px grey; `.risk` amber word; `.off` red word | |
+
+State shapes (12 px svg.g): filled indigo circle = working, open circle = idle or not started, two bars = paused, tick = closed.
+The sidebar is 256 px and disappears at 820 px and under, so content is about 780 px wide in an 1100 px window and 358 px on a phone.
+
+# Parts made in design rounds (`parts.css`, not in the app yet)
+`starter.html` loads these. Three fixes in that file are for the frame itself on phones: the header wraps, padding drops to 16 px, the change rows get a wider time column.
+
+**Fills.** One meaning each, everywhere on a page: `.may` solid = may be relied on; `.not` hatched = present, may not be relied on; `.gap` outlined = missing; plain track = rejected. Indigo is only for what moves or needs watching.
+
+**Reach** (chain pages): how far each case gets, and where it stops. One grid, one column per step, one row per real case. The line is cut at the step that fails; later steps are open circles.
+```html
+<div class="reach">
+ <div class="hd"><b>1. Input</b>21 of 22 ready</div> <div class="hd"><b>2. Rule</b>…<div class="bar">…</div></div> <div class="hd"><b>3. Answer</b>…</div>
+ <div class="case"><h3>The question, as asked</h3>
+  <div class="stop">What we know</div>
+  <div class="stop cut"><span class="why">Stops here</span>Why, in one sentence</div>
+  <div class="stop nil"><span class="end">Unknown</span></div></div>
+</div>
+```
+Three cases are enough: one stopped early, one stopped late, one that goes through. The columns are fixed at three. On a phone it turns into a vertical line.
+
+**Shift** (asks that move things between groups): today's bar over tomorrow's bar, ribbons only for what moves. `li.shift > .sh` holds `.lab.t`, `.k` + `.row`, `svg`, `.k` + `.row`, `.lab.b`. Ribbon coordinates use the total as the viewBox width, so every x is a real count. Moved parts take `.go`.
+
+**Lim** (rates): `div.lim > span, span.tr(.past) > i, span.v(.past)`. Set `--at` on `.lim` to where the limit falls and give every row the same scale. Always print the counts beside the rate. Red only past the limit.
