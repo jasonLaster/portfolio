@@ -250,6 +250,35 @@ def compare(source, target, streams, issue, pending=()):
 
 def overview(html, data, issue):
     found = set()
+    if 'class="rows ws"' in html or "class='rows ws'" in html:
+        for ul in re.findall(r"""<ul\b[^>]*class=['"]rows ws['"][^>]*>(.*?)</ul>""", html, re.S):
+            for li in re.findall(r"<li\b.*?</li>", ul, re.S):
+                link = re.search(r"""href=['"]/?ws-([\w-]+)\.html['"]>(.*?)</a>""", li, re.S)
+                if not link:
+                    continue
+                k, name = link.groups()
+                row = next((r for r in data["workstreams"] if r["ws"] == k), None)
+                if not row or k in found:
+                    issue("unexpected overview row", k)
+                    continue
+                found.add(k)
+                if unescape(re.sub("<.*?>", "", name)).strip() != row["label"]:
+                    issue("display title", k)
+                glyph = re.search(r"""aria-label=['"](Working|Idle|Paused|Closed)['"]""", li)
+                shown = glyph[1] if glyph else ""
+                if row["running"] or row.get("batch_pending"):
+                    expected = "Working"
+                elif row["policy"] == "Closed":
+                    expected = "Closed"
+                elif row["policy"] in ("Paused", "Queued", "Snoozed"):
+                    expected = "Paused"
+                else:
+                    expected = "Idle"
+                if shown != expected:
+                    issue("display state", k)
+        for k in {r["ws"] for r in data["workstreams"]} - found:
+            issue("missing overview row", k)
+        return
     for tr in re.findall(r"<tr\b.*?</tr>", html, re.S):
         link = re.search(r"""href=['"]/?ws-([\w-]+)\.html['"]>(.*?)</a>""", tr, re.S)
         if not link:

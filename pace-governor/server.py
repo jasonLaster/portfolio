@@ -6,6 +6,7 @@ import hashlib, pathlib, contextlib
 import re, http.server, socketserver, os, subprocess, json, sqlite3, time, threading, urllib.parse
 from storage import GOV, CODE, DB, config, ROOT
 import maintenance
+import ui
 import sys, html as markup
 LOCK = threading.Lock()
 LOGO = "<svg viewBox='-14.7 -14.7 29.3 29.3'><polygon points='3.98,-2.30 3.98,2.30 0.00,4.60 -3.98,2.30 -3.98,-2.30 -0.00,-4.60' fill='currentColor' opacity='.95' stroke-linejoin='round'/><polygon points='13.05,-2.30 13.05,2.30 9.07,4.60 5.08,2.30 5.08,-2.30 9.07,-4.60' fill='currentColor' opacity='.62' stroke-linejoin='round'/><polygon points='8.52,5.55 8.52,10.15 4.53,12.45 0.55,10.15 0.55,5.55 4.53,3.25' fill='currentColor' opacity='.4' stroke-linejoin='round'/><polygon points='-0.55,5.55 -0.55,10.15 -4.53,12.45 -8.52,10.15 -8.52,5.55 -4.53,3.25' fill='currentColor' opacity='.24' stroke-linejoin='round'/><polygon points='-5.08,-2.30 -5.08,2.30 -9.07,4.60 -13.05,2.30 -13.05,-2.30 -9.07,-4.60' fill='none' stroke='currentColor' stroke-opacity='.3' stroke-width='.9' stroke-linejoin='round'/><polygon points='-0.55,-10.15 -0.55,-5.55 -4.53,-3.25 -8.52,-5.55 -8.52,-10.15 -4.53,-12.45' fill='none' stroke='currentColor' stroke-opacity='.3' stroke-width='.9' stroke-linejoin='round'/><polygon points='8.52,-10.15 8.52,-5.55 4.53,-3.25 0.55,-5.55 0.55,-10.15 4.53,-12.45' fill='none' stroke='currentColor' stroke-opacity='.3' stroke-width='.9' stroke-linejoin='round'/></svg>"
@@ -309,10 +310,47 @@ def reshape_overview(html):
     html = html[:t1] + top + html[t1:]
     html = re.sub(r"<h2>2\. ", "<h2>", html); html = re.sub(r"<h2>3\. ", "<h2>", html); html = re.sub(r"<h2>4\. ", "<h2>", html)
     return html
-def wrap(html, path, mtime=None):
-    stamp = page_version(path)
+def env_id():
+    return config().get("env", "")
+
+def asset(name):
+    with open(os.path.join(CODE, name)) as handle:
+        return handle.read()
+
+def redesigned(path, full):
+    """The body for pages already on the new design, or None for the older generated page."""
+    if path in ("/", "/portfolio.html", ""):
+        return "Overview", lambda rows, mtime: ui.overview(GOV, rows, mtime)
+    if path in ("/design", "/design.html"):
+        return "Design", lambda rows, mtime: ui.design_page(GOV, rows, LOGO, mtime)
+    if full:
+        return None
+    if path == "/schedule.html":
+        return "Schedule", lambda rows, mtime: ui.schedule_page(GOV, rows, mtime)
+    if path == "/report.html":
+        return "Quota & pace", lambda rows, mtime: ui.quota_page(GOV, rows, mtime)
+    if path == "/changelog.html":
+        return "Changelog", lambda rows, mtime: ui.changelog_page(GOV, rows, mtime)
     match = re.fullmatch(r"/ws-([a-z0-9_-]+)\.html", path)
-    if match:
+    if match and match[1] in stream_settings():
+        title = stream_settings().get(match[1], {}).get("name", match[1])
+        return title, lambda rows, mtime: ui.report(GOV, rows, match[1], mtime, env_id())
+    return None
+
+def wrap(html, path, mtime=None, full=False):
+    stamp = page_version(path)
+    new = None
+    try:
+        page = redesigned(path, full)
+        if page:
+            title, render = page
+            new = render(snap_rows(), mtime or time.time())
+            html = f"<!doctype html><html lang=en><head><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>{markup.escape(title)} · Portfolio</title></head><body>{new}</body></html>"
+    except Exception as error:
+        print("Redesigned page failed:", path, repr(error), flush=True)
+        new = None
+    match = re.fullmatch(r"/ws-([a-z0-9_-]+)\.html", path)
+    if match and new is None:
         key = match[1]
         # An unmapped goal is different from a workstream without milestones.
         if "No milestones yet" in html and re.search(r"of [1-9]\d* milestones done", html):
@@ -331,27 +369,48 @@ def wrap(html, path, mtime=None):
             status = "● " + activity(row) + (f" · {policy.lower()}" if policy else "")
             html = re.sub(r"<span class='chip' style='color:[^']+'>[^<]+</span>",
                           f"<span class='chip' style='color:#16a34a'>{status}</span>", html, count=1)
-    html = rehead(html, mtime or time.time())
-    if path in ('/', '/portfolio.html', ''): html = reshape_overview(html)
-    css = open(os.path.join(CODE, "shell.css")).read()
+    if new is None:
+        html = rehead(html, mtime or time.time())
+        if path in ('/', '/portfolio.html', ''): html = reshape_overview(html)
+        css = asset("shell.css") + asset("frame.css")
+        classes = "mn"
+    else:
+        css = asset("frame.css") + asset("report.css")
+        classes = "mn v2"
     js = """<script>(function(){var d=document.documentElement;if(navigator.userAgent.includes('Electron'))d.classList.add('electron');
-var w=parseInt(localStorage.getItem('sbw')||'232',10);function set(v){w=Math.max(232,Math.min(420,v));d.style.setProperty('--sbw',w+'px');localStorage.setItem('sbw',w)}set(w);
+var w=parseInt(localStorage.getItem('sbw')||'256',10);function set(v){w=Math.max(256,Math.min(420,v));d.style.setProperty('--sbw',w+'px');localStorage.setItem('sbw',w)}set(w);
 if(localStorage.getItem('sbc')==='1')document.addEventListener('DOMContentLoaded',function(){document.body.classList.add('collapsed')});
 document.addEventListener('DOMContentLoaded',function(){var r=document.createElement('div');r.className='rsz';r.title='Drag to resize, double-click to reset';document.body.appendChild(r);
 r.addEventListener('mousedown',function(e){e.preventDefault();r.classList.add('drag');var mv=function(ev){set(ev.clientX)};var up=function(){r.classList.remove('drag');document.removeEventListener('mousemove',mv);document.removeEventListener('mouseup',up)};document.addEventListener('mousemove',mv);document.addEventListener('mouseup',up)});
-r.addEventListener('dblclick',function(){set(232)});
+r.addEventListener('dblclick',function(){set(256)});
 function rel(t){var s=Math.max(0,Date.now()/1000-t);if(s<45)return 'just now';var m=Math.round(s/60);if(m<60)return m+' min ago';var h=Math.round(s/3600);if(h<24)return h+(h==1?' hour ago':' hours ago');var d=Math.round(s/86400);return d+(d==1?' day ago':' days ago')}
-function tick(){document.querySelectorAll('.ago').forEach(function(e){e.textContent='Page refreshed '+rel(+e.dataset.ts)});document.querySelectorAll('.ago-pri').forEach(function(e){e.textContent=(e.dataset.pre||'')+rel(+e.dataset.ts)})}
+function tick(){document.querySelectorAll('.ago').forEach(function(e){e.textContent='Updated '+rel(+e.dataset.ts)});document.querySelectorAll('.ago-pri').forEach(function(e){e.textContent=(e.dataset.pre||'')+rel(+e.dataset.ts)})}
 document.addEventListener('portfolio-updated',tick);tick();setInterval(tick,20000);
 document.addEventListener('keydown',function(e){if((e.metaKey||e.ctrlKey)&&e.code==='Backslash'){e.preventDefault();var c=document.body.classList.toggle('collapsed');localStorage.setItem('sbc',c?'1':'0')}})})})()</script>"""
     html = html.replace("</head>", f"<style>{css}</style>{js}</head>", 1)
-    html = html.replace("<body>", f"<body>{sidebar(path)}<main class=mn data-version='{stamp}'>", 1).replace("</body>", "</main></body>", 1)
-    if path == "/report.html":
+    html = html.replace("<body>", f"<body>{ui.sidebar(GOV, snap_rows(), path, LOGO, env_id())}<main class='{classes}' data-version='{stamp}'>", 1).replace("</body>", "</main></body>", 1)
+    if path == "/report.html" and new is None:
         html = html.replace("href='/refresh'", "href='/refresh?pace=1'")
         html = html.replace("<a class='chip ago'", "<span class='chip'>Auto · 5 min</span><a class='chip ago'", 1)
-    if path == "/changelog.html":
+    if path == "/changelog.html" and new is None:
         with open(os.path.join(CODE, "changelog.js")) as script:
             html = html.replace("</body>", "<script>window.initLog=function(){" + script.read() + "};initLog()</script></body>", 1)
+    if path == "/changelog.html" and new is not None:
+        chg_js = ("window.initChgFilters=function(active){var bar=document.querySelector('.filters'),list=document.getElementById('chg-list'),empty=document.getElementById('chg-empty');"
+                  "if(!bar||!list)return;var btns=[...bar.querySelectorAll('button[data-f]')];"
+                  "function apply(f){btns.forEach(function(b){b.setAttribute('aria-pressed',b.dataset.f===f?'true':'false')});"
+                  "var shown=0;list.querySelectorAll('ul.chg').forEach(function(u){var uShown=0;u.querySelectorAll('li').forEach(function(li){"
+                  "var v=li.dataset.v||'';var ok=f==='all'||v===f||(f==='trouble'&&(v==='Held'||v==='Stopped'));li.hidden=!ok;if(ok)uShown++});"
+                  "u.hidden=uShown===0;var d=u.previousElementSibling;if(d&&d.classList.contains('day'))d.hidden=uShown===0;shown+=uShown});"
+                  "if(empty)empty.hidden=shown>0}"
+                  "btns.forEach(function(b){b.onclick=function(){apply(b.dataset.f)}});apply(active||'all')};initChgFilters();")
+        html = html.replace("</body>", f"<script>{chg_js}</script></body>", 1)
+    if path in ("/design", "/design.html") and new is not None:
+        tok_js = ("window.fillDesignTokens=function(){var c=getComputedStyle(document.documentElement);"
+                  "document.querySelectorAll('[data-tok]').forEach(function(e){e.textContent=c.getPropertyValue(e.dataset.tok).trim()})};"
+                  "fillDesignTokens();document.addEventListener('portfolio-updated',fillDesignTokens);"
+                  "try{matchMedia('(prefers-color-scheme:dark)').addEventListener('change',fillDesignTokens)}catch(e){}")
+        html = html.replace("</body>", f"<script>{tok_js}</script></body>", 1)
     with open(os.path.join(CODE, "live.js")) as script:
         html = html.replace("</body>", "<script>" + script.read() + "</script></body>", 1)
     return html
@@ -380,7 +439,11 @@ def file_version(path):
 
 def page_version(path):
     name = os.path.basename(path) or "portfolio.html"
-    parts = [sorted(pending_batches()), file_version(os.path.join(GOV, name)), file_version(DB), file_version(DB + "-wal")]
+    data = pathlib.Path(DB).parent
+    sources = [data / "views", data / "milestones", data / "facts"]
+    parts = [sorted(pending_batches()), file_version(os.path.join(GOV, name)), file_version(DB), file_version(DB + "-wal"),
+             [file_version(str(f)) for folder in sources for f in sorted(folder.glob("*.json"))],
+             [file_version(os.path.join(CODE, f)) for f in ("ui.py", "frame.css", "report.css")]]
     return hashlib.sha256(str(parts).encode()).hexdigest()[:20]
 
 def inputs():
@@ -457,6 +520,16 @@ def check_changes(path, manual):
     finally:
         CHECK.release()
 
+def facts_loop():
+    while True:
+        try:
+            done = subprocess.run([sys.executable, "facts.py"], cwd=CODE, timeout=420, capture_output=True, text=True)
+            if done.returncode not in (0, 1):
+                print("Figure check failed:", done.stderr[-600:], flush=True)
+        except (OSError, subprocess.SubprocessError) as exc:
+            print("Figure check failed:", exc, flush=True)
+        time.sleep(300)
+
 def report_loop():
     # The desktop window can be hidden or closed for hours. Keep source-backed
     # pages current independently, sharing the manual refresh lock.
@@ -482,11 +555,20 @@ class H(http.server.BaseHTTPRequestHandler):
             return
         if p == "/api/pace-time":
             self.send(200, json.dumps({"updated": pace_time()}), "application/json"); return
+        if p == "/icon.png":
+            for cand in (os.path.join(os.path.dirname(CODE), "portfolio-app", "icon.png"),
+                         os.path.join(CODE, "icon.png")):
+                if os.path.exists(cand):
+                    with open(cand, "rb") as f:
+                        self.send(200, f.read(), "image/png"); return
+            self.send(404, "not found"); return
+        if p in ("/design", "/design.html"):
+            self.send(200, wrap("", "/design", time.time(), False)); return
         if p in ("/api/changes", "/refresh"):
             query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             page = query.get("page", [urllib.parse.urlparse(self.headers.get("Referer", "")).path])[0]
             if query.get("pace") == ["1"]: page = "/report.html"
-            if not re.fullmatch(r"/(?:(?:portfolio|changelog|schedule|report|ws-[a-z0-9_-]+)\.html)?", page):
+            if not re.fullmatch(r"/(?:design(?:\.html)?|(?:portfolio|changelog|schedule|report|ws-[a-z0-9_-]+)\.html)?", page):
                 page = "/"
             status = check_changes(page, p == "/refresh" or query.get("refresh") == ["1"])
             if p == "/api/changes":
@@ -510,7 +592,8 @@ class H(http.server.BaseHTTPRequestHandler):
             ms = [dict(r) for r in c.execute("select * from milestones")]
             self.send(200, json.dumps({"ts": last, "workstreams": rows, "milestones": ms}), "application/json"); return
         name = os.path.basename(p)
-        if name in ("portfolio.html", "report.html", "changelog.html") or (name.startswith("ws-") and name.endswith(".html")):
+        if name in ("portfolio.html", "report.html", "changelog.html", "schedule.html") or (name.startswith("ws-") and name.endswith(".html")):
+            full = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("full") == ["1"]
             fn = f"{GOV}/{name}"
             if os.path.exists(fn):
                 with open(fn, errors="ignore") as page:
@@ -518,7 +601,9 @@ class H(http.server.BaseHTTPRequestHandler):
                     modified = os.fstat(page.fileno()).st_mtime
                 if "</body>" not in content:
                     self.send(503, "Page being written"); return
-                self.send(200, wrap(content, p, modified)); return
+                self.send(200, wrap(content, p, modified, full)); return
+            if name == "schedule.html" and not full:
+                self.send(200, wrap("", p, time.time(), False)); return
         self.send(404, "not found")
 class S(socketserver.ThreadingMixIn, http.server.HTTPServer): daemon_threads = True; allow_reuse_address = True
 if __name__ == "__main__":
@@ -529,4 +614,5 @@ if __name__ == "__main__":
         pass  # Serve the last complete reports during maintenance.
     threading.Thread(target=report_loop, daemon=True).start()
     threading.Thread(target=pace_loop, daemon=True).start()
+    threading.Thread(target=facts_loop, daemon=True).start()
     server.serve_forever()

@@ -26,18 +26,19 @@ try {
     assert.equal(await page.locator("main *").count(),0);
     await page.fill("input",secret);
     await page.click("form button");
-    await page.waitForSelector("main summary");
-    const count = await page.locator("main summary").count();
+    await page.waitForSelector("main .ws li a");
+    const count = await page.locator("main .ws li a").count();
     assert.equal(count,JSON.parse(read("receipt.json")).streams);
-    await page.locator("main summary").first().click();
-    await page.waitForSelector("section");
-    for (const [name,selector] of [["Quota","progress"],["Reports","details"],["Changes","article"],["Overview","summary"]]) {
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),"Overview overflow");
+    await page.locator("main .ws li a").first().click();
+    await page.waitForSelector(".backbar:not([hidden])");
+    await page.waitForSelector("main .head h1");
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),"Workstream overflow");
+    await page.click("#back");
+    await page.waitForSelector("main .ws li a");
+    for (const [name,selector] of [["Schedule",".head h1"],["Quota",".q"],["Changes",".filters"],["Design","[data-tok]"],["Overview",".ws"]]) {
       await page.getByRole("button",{name,exact:true}).click();
       await page.waitForSelector("main "+selector);
-      if (name === "Reports") {
-        await page.locator("summary").first().click();
-        await page.waitForSelector("section table");
-      }
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),name+" overflow");
     }
     if (width===390 && process.argv.includes("--refresh")) {
@@ -50,7 +51,7 @@ try {
       for (let i=0;i<15 && JSON.parse(read("receipt.json")).version!==version;i++)
         await new Promise(resolve=>setTimeout(resolve,500));
       assert.equal(JSON.parse(read("receipt.json")).version,version);
-      assert.ok(await page.locator("main > details").count()>0);
+      assert.ok(await page.locator("main .ws li a").count()>0);
       console.log("New generation rendered and verified");
     }
     await page.click("#lock");

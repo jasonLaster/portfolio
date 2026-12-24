@@ -83,6 +83,13 @@ class Audit(unittest.TestCase):
         audit.overview(html.replace("Batch pending · paused", "2 running"), self.view, self.issue)
         self.assertCountEqual(self.errors, ["display batch", "display running", "display policy"])
 
+    def test_overview_v2(self):
+        html = '<ul class="rows ws"><li><span class="n">1</span><svg class="g" aria-label="Working"></svg><a href="/ws-a.html">A &amp; B</a></li></ul>'
+        audit.overview(html, self.view, self.issue)
+        self.assertFalse(self.errors)
+        audit.overview(html.replace('aria-label="Working"', 'aria-label="Paused"'), self.view, self.issue)
+        self.assertEqual(self.errors, ["display state"])
+
     def test_distinguish_unmapped_from_absent(self):
         page = "<tr><td>G</td><td>Goal</td><td>No milestones yet</td></tr><tr><td>Goal</td></tr>"
         goals = [dict(id="G", text="Goal", ms=[])]

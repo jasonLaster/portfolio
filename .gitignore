@@ -10,6 +10,8 @@
 !/portfolio-app/url.plist
 !/pace-governor/*.py
 !/pace-governor/shell.css
+!/pace-governor/frame.css
+!/pace-governor/report.css
 !/iconwork/gen.js
 !/iconwork/shoot.js
 node_modules/

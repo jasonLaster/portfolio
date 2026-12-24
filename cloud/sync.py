@@ -95,11 +95,18 @@ def capture(backup, desktop=None):
             raise ValueError("Invalid report path")
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/{name}", timeout=10) as response:
             desktop[name] = response.read().decode()
-        main = re.search(r"<main class=mn[^>]*>(.*?)</main>", desktop[name], re.S)
+        main = re.search(r"""<main\b[^>]*class=['"]?mn\b[^>]*>(.*?)</main>""", desktop[name], re.S)
         if not main:
             raise ValueError("Missing desktop content")
-        if name != "changelog.html":
-            pages[name] = re.sub(r"<script\b[^>]*>.*?</script>", "", main[1], flags=re.S | re.I)
+        pages[name] = re.sub(r"<script\b[^>]*>.*?</script>", "", main[1], flags=re.S | re.I)
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/design", timeout=10) as response:
+            design_html = response.read().decode()
+        design_main = re.search(r"""<main\b[^>]*class=['"]?mn\b[^>]*>(.*?)</main>""", design_html, re.S)
+        if design_main:
+            pages["design.html"] = re.sub(r"<script\b[^>]*>.*?</script>", "", design_main[1], flags=re.S | re.I)
+    except OSError:
+        pass
     state = dict(rows=rows, files=files, view=view, quota=quota, pages=pages)
     gate.check(state, ROOT, GOV, desktop["portfolio.html"], HOME)
     if before != stamp():

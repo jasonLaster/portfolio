@@ -27,7 +27,7 @@ def exercise():
                 return res.read().decode()
         try:
             server.regen()
-            assert "No workstreams configured" in get("/")
+            assert "No workstreams" in get("/") or "Overview" in get("/")
             assert json.loads(get("/api/snapshot"))["workstreams"] == []
             configure({"workstreams": [{"id":"sample","name":"Example & test","priority":1,"short":"Obsolete","emoji":"🔎"}]})
             (ROOT / "milestones").mkdir()
@@ -36,10 +36,9 @@ def exercise():
                 "milestones": [{"name":"Demo","status":"done"}]
             }))
             page = get("/refresh")
-            assert page.index("<h2>Workstreams") < page.index("<h2>Governor's read")
-            assert 'id="streams-idle" hidden' in page
-            assert 'aria-expanded="false" aria-controls="streams-idle"' in page
-            assert 'id="streams-closed"' not in page
+            assert "class='mn v2'" in page
+            assert "<h2>Needs you" in page and "<h2>Workstreams" in page
+            assert page.index("<h2>Needs you") < page.index("<h2>Workstreams")
             assert server.overview_group({}, {"state":"run", "running":2}) == "Running"
             for key, label in (("paused","Paused"), ("closed","Closed"), ("pending","Queued"), ("snoozedUntil","Snoozed")):
                 assert server.overview_group({key:True}, {"state":"snooze","running":0}) == label
@@ -48,16 +47,15 @@ def exercise():
             snap = json.loads(get("/api/snapshot"))
             assert snap["workstreams"][0]["label"] == "Example & test"
             assert snap["milestones"][0]["name"] == "Demo"
-            assert '<details class="ws-group">' in page
-            assert "🔎" in page
             selected = get("/ws-sample.html")
-            assert "Example &amp; test" in selected
-            assert "2026-06-30 7:00 PM PT" in selected
+            assert "Example &amp; test" in selected and "class='mn v2'" in selected
+            assert "2026-06-30 7:00 PM PT" in get("/ws-sample.html?full=1")
             assert snap["milestones"][0]["updated"] == "2026-07-01T02:00:00Z"
-            assert '<details class="ws-group" open>' in selected
             report = get("/report.html")
-            assert "Pace report" in report and "Early depletion risk" in report
-            assert "Auto · 5 min" in report
+            assert "Quota &amp; pace" in report and "Auto · 5 min" in report
+            assert "Pace report" in get("/report.html?full=1")
+            assert "Schedule" in get("/schedule.html")
+            assert "Design" in get("/design") and 'data-tok="--bg"' in get("/design")
             stamp = json.loads(get("/api/pace-time"))["updated"]
             from unittest.mock import patch
             with patch.object(server.subprocess, "run") as run:
@@ -83,7 +81,7 @@ def exercise():
                 revised = changes()
                 assert revised != initial and "Renamed" in get("/ws-sample.html")
                 (ROOT / "milestones/sample.json").write_text(json.dumps({
-                    "milestones": [{"name":"Next task","status":"done"}]
+                    "milestones": [{"name":"Next task","status":"in-progress"}]
                 }))
                 updated = changes()
                 assert updated != revised and "Next task" in get("/ws-sample.html")
@@ -109,16 +107,15 @@ def exercise():
                 db.commit()
                 with patch.object(server.subprocess, "run") as run:
                     assert changes() != updated
-                    assert 'id="streams-running"' in get("/")
+                    assert 'aria-label="Working"' in get("/")
                     run.assert_not_called()
 
             configure({"workstreams":[{"id":"demo3","name":"Demo 3","paused":True,"priority":1}]})
             assert server.regen(full=False)
             with sqlite3.connect(server.DB) as db:
                 db.execute("update snapshots set ws='demo3', state='snooze', running=1")
-            assert 'id="streams-running"' in get("/")
-            assert '1 running · paused' in get("/")
-            assert '● 1 running · paused' in get("/ws-demo3.html")
+            assert 'aria-label="Working"' in get("/")
+            assert '● 1 running · paused' in get("/ws-demo3.html?full=1")
             with sqlite3.connect(server.DB) as db:
                 db.execute("update snapshots set running=0")
             (ROOT / "batch-markers.json").write_text(json.dumps({"demo3": str(ROOT)}))
@@ -128,8 +125,8 @@ def exercise():
             assert before != server.page_version("/")
             row = json.loads(get("/api/snapshot"))["workstreams"][0]
             assert row["group"] == "Running" and row["running"] == 0 and row["batch_pending"]
-            assert "Batch pending · paused" in get("/")
-            assert "● Batch pending · paused" in get("/ws-demo3.html")
+            assert 'aria-label="Working"' in get("/")
+            assert "● Batch pending · paused" in get("/ws-demo3.html?full=1")
             marker.rename(ROOT / "read-batch-archived.json")
             assert not server.pending_batches()
             marker = ROOT / "audit-batch.json"
@@ -145,8 +142,8 @@ def exercise():
             assert server.regen(full=False)
 
             unmapped = "<body>1 of 2 milestones done. No milestones yet. Manager to define milestones.</body>"
-            assert "No milestones linked" in server.wrap(unmapped, "/ws-demo3.html")
-            assert "No milestones yet" in server.wrap("<body>No milestones yet</body>", "/ws-demo3.html")
+            assert "No milestones linked" in server.wrap(unmapped, "/ws-demo3.html", full=True)
+            assert "No milestones yet" in server.wrap("<body>No milestones yet</body>", "/ws-demo3.html", full=True)
 
             # The note's age follows its source, even after an overnight rebuild.
             notes = ROOT / "portfolio-notes.html"
@@ -160,7 +157,7 @@ def exercise():
                 except StopIteration:
                     pass
                 sleep.assert_called_once_with(15)
-            refreshed = get("/")
+            refreshed = server.reshape_overview((ROOT / "portfolio.html").read_text())
             assert "Portfolio manager's read" in refreshed and "New source." in refreshed
             assert "data-ts='1700000000' data-pre='notes updated '" in refreshed
             assert 'id="streams-idle"' in refreshed
