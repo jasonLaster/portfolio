@@ -23,6 +23,8 @@
     const expanded = new Map(all('.stream-heading button').map(b => [b.getAttribute('aria-controls'),b.getAttribute('aria-expanded')]));
     const view = one('.log-tools [aria-pressed=true]')?.dataset.view;
     const chgFilt = one('.filters button[aria-pressed=true]')?.dataset.f;
+    const wsTab = one('.ws-tabs [role=tab][aria-selected=true]')?.dataset.tab;
+    const msFilt = one('[data-ms-filter][aria-pressed=true]')?.dataset.msFilter;
     const filters = all('.log-tools select').map(s => s.value);
     const details = new Set(all('main details[open]').map(d => d.dataset.key || d.textContent));
     const windowId = one('.toggle input:checked')?.id;
@@ -48,6 +50,7 @@
       });
     }
     if (window.initChgFilters) window.initChgFilters(chgFilt);
+    if (window.initWsTabs) window.initWsTabs(wsTab, msFilt);
     for (const d of all('main details')) if (details.has(d.dataset.key || d.textContent)) d.open=true;
     if (pace) {
       // Rebind the two report controls using the scripts from the original report.

@@ -49,6 +49,12 @@ def milestones(ws):
 def view(ws):
     return read_json(f"{DATA}/views/{ws}.json")
 
+def brief(ws):
+    return read_json(f"{DATA}/briefs/{ws}.json")
+
+def retrospective(ws):
+    return read_json(f"{DATA}/retrospectives/{ws}.json")
+
 def facts(ws):
     return read_json(f"{DATA}/facts/{ws}.json").get("facts") or {}
 
@@ -143,10 +149,11 @@ def asks(gov, streams):
     """Every needsYou line, merged when one says the same thing as another."""
     found = []
     for w in streams:
-        ex = milestones(w["id"]).get("exec") or {}
-        for source in (ex or w["settings"].get("exec") or {},):
-            for text in source.get("needsYou") or []:
-                found.append({"text": str(text).strip(), "ws": w["id"], "name": w["name"], "asof": source.get("asOf", "")})
+        if not (w["state"] == "closed" and retrospective(w["id"])):
+            ex = milestones(w["id"]).get("exec") or {}
+            for source in (ex or w["settings"].get("exec") or {},):
+                for text in source.get("needsYou") or []:
+                    found.append({"text": str(text).strip(), "ws": w["id"], "name": w["name"], "asof": source.get("asOf", "")})
         for a in view(w["id"]).get("asks") or []:   # an ask written for the page, with its consequence
             say = lambda key: fill(a.get(key) or "", facts(w["id"]))
             found.append({"text": say("text"), "detail": say("detail"), "note": say("note"), "ws": w["id"], "name": w["name"], "asof": a.get("asOf", "")})
@@ -877,7 +884,7 @@ def trials_block(data, spend):
                 + f'<p class="s">{note}</p>')
     return f"<section>{out}</section>"
 
-def left_block(items, names, after=(), spent=None):
+def left_block(items, names, after=(), spent=None, jump_label=""):
     if not items:
         return '<section><h2>What is left</h2><p class="none">No milestones set.</p></section>'
     done = [m for m in items if m.get("status") == "done"]
@@ -908,6 +915,7 @@ def left_block(items, names, after=(), spent=None):
                 f'<ul class="rows ms">{"".join(row(m) for m in rest)}</ul></details>')
     graph = bar((("done", len(done)), ("live", len(doing)), ("", len(later))),
                 f"{len(done)} done, {len(doing)} in progress, {len(later)} not started")
+    jump = f'<button type="button" class="jump-link" data-jump-tab="work">{E(jump_label)}</button>' if jump_label else ""
     if not open_ms:
         cost = f" <b>${spent:,.2f}</b> spent." if spent is not None else ""
         handed = "".join(f'<li>{glyph("idle")}<span>{E(a["text"])}</span><a class="act" href="{href(a["ws"])}">{E(a["note"])}</a></li>' for a in after)
@@ -915,10 +923,10 @@ def left_block(items, names, after=(), spent=None):
         list_done = "".join(f'<li title="{E(m.get("basis", ""))}">{name(m)}</li>' for m in done)
         return (f'<section><h2>What is left <span class="m">{len(items)} milestones</span></h2>{graph}'
                 f'<p class="sum"><b>All {len(done)} done.</b>{cost}</p>{handed}'
-                f'<details class="more" data-key="done"><summary>What was done</summary><ul class="s">{list_done}</ul></details></section>')
+                f'<details class="more" data-key="done"><summary>What was done</summary><ul class="s">{list_done}</ul></details>{jump}</section>')
     return (f'<section><h2>What is left <span class="m">{len(items)} milestones</span></h2>{graph}'
             f'<p class="sum"><b>{len(done)} done</b>, {len(doing)} in progress, {len(later)} not started. {finish}</p>'
-            f'<ul class="rows ms">{"".join(row(m) for m in shown)}</ul>{more}</section>')
+            f'<ul class="rows ms">{"".join(row(m) for m in shown)}</ul>{more}{jump}</section>')
 
 def error_chart(data):
     waves, limit = data["waves"], data.get("limit", 2)
@@ -1024,14 +1032,314 @@ def chart_data(data, figures):
                   "note": fill(extra.get("note", ""), figures), "readers": fill(extra.get("readers", ""), figures)}
     return trials, spend, errors, fields
 
+# ---------------------------------------------------------------- v2 workstream tabs (Brief, Retrospective, Work)
+
+def ws_activity(gov, ws):
+    """Extract live threads, 7-day commits and resource summary from generated ws-<id>.html."""
+    out = {"open": [], "settled": [], "commit_days": [], "recent_commits": [], "resources": ""}
+    try:
+        with open(os.path.join(gov, f"ws-{ws}.html"), errors="ignore") as handle:
+            page = handle.read()
+    except OSError:
+        return out
+
+    def parse_threads(heading):
+        m = re.search(rf"<h2>{re.escape(heading)}</h2><table>(.*?)</table>", page, re.S)
+        if not m:
+            return []
+        rows = []
+        for tr in re.findall(r"<tr>(.*?)</tr>", m[1], re.S):
+            if "<th" in tr or "colspan" in tr:
+                continue
+            tds = re.findall(r"<td[^>]*>(.*?)</td>", tr, re.S)
+            if len(tds) < 5:
+                continue
+            link = re.search(r"<a\s+href=['\"]([^'\"]+)['\"][^>]*>(.*?)</a>", tds[0], re.S)
+            if link:
+                th_href = html.unescape(link[1])
+                title = html.unescape(re.sub(r"<[^>]+>", "", link[2])).rstrip(" ↗").strip()
+            else:
+                th_href = ""
+                title = html.unescape(re.sub(r"<[^>]+>", "", tds[0])).strip()
+            clean = lambda s: html.unescape(re.sub(r"<[^>]+>", "", s)).strip()
+            rows.append({
+                "href": th_href, "title": title, "model": clean(tds[1]),
+                "status": clean(tds[2]), "hours": clean(tds[3]), "last": clean(tds[4]),
+            })
+        return rows
+
+    out["open"] = parse_threads("Open threads")
+    out["settled"] = parse_threads("Settled this week")
+
+    ship = re.search(r"<h2>Shipped \(commits to fork/main, 7 days\)</h2>(.*?)(?=<h2>|</details>)", page, re.S)
+    if ship:
+        for count, label in re.findall(r"<title>(\d+) commit\(s\), ([^<]+)</title>", ship[1]):
+            out["commit_days"].append({"count": int(count), "label": html.unescape(label).strip()})
+
+    rec = re.search(r"<h2>Recent commits</h2><ul[^>]*>(.*?)</ul>", page, re.S)
+    if rec:
+        for li in re.findall(r"<li[^>]*>(.*?)</li>", rec[1], re.S):
+            if "No matching commits" in li:
+                continue
+            dm = re.search(r"<span class=['\"]dim['\"]>(.*?)</span>\s*(.*)", li, re.S)
+            if dm:
+                when = html.unescape(re.sub(r"<[^>]+>", "", dm[1])).replace(" PT", "").strip()
+                text = html.unescape(re.sub(r"<[^>]+>", "", dm[2])).strip()
+                out["recent_commits"].append({"when": when, "text": text})
+
+    res = re.search(r"<h2>Resources this week</h2><p>(.*?)</p>", page, re.S)
+    if res:
+        out["resources"] = html.unescape(re.sub(r"<[^>]+>", "", res[1])).strip()
+    return out
+
+
+def brief_panel(b, hidden=True):
+    is_frozen = b.get("status") == "frozen"
+    amends = b.get("amendments") or []
+    status_text = f"Frozen at close ({b['frozenAt']})" if is_frozen and b.get("frozenAt") else ("Frozen at close" if is_frozen else "Live")
+    meta = (f'<div class="brief-meta">'
+            f'<span><b>Maintained by</b> {E(b.get("maintainer", ""))}</span>'
+            f'<span><b>Written</b> {E(b.get("writtenAt", ""))}</span>'
+            f'<span><b>Amendments</b> {len(amends)} dated</span>'
+            f'<span><b>Status</b> {E(status_text)}</span></div>')
+    parts = [meta]
+    if b.get("problem"):
+        ps = "".join(f"<p>{rich(p)}</p>" for p in b["problem"])
+        parts.append(f'<section><h2>Problem</h2><div class="prose">{ps}</div></section>')
+    if b.get("audience"):
+        ps = "".join(f"<p>{rich(p)}</p>" for p in b["audience"])
+        parts.append(f'<section><h2>Who it is for</h2><div class="prose">{ps}</div></section>')
+    goals_html = ""
+    if b.get("goals"):
+        rows = "".join(
+            f'<li><span class="gid">{E(g.get("id", ""))}</span><div><b>{E(g.get("text", ""))}</b>'
+            f'<span class="gm">{E(g.get("measure", ""))}</span></div></li>'
+            for g in b["goals"])
+        written = f'original {E(b["writtenAt"].split()[0] + " " + b["writtenAt"].split()[1])}' if len((b.get("writtenAt") or "").split()) >= 2 else "original"
+        goals_html = f'<section><h2>Goals <span class="m">{written}</span></h2><ul class="goal-list">{rows}</ul></section>'
+    nongoals_html = ""
+    if b.get("nonGoals"):
+        rows = "".join(f'<li><span class="dash">–</span><span>{E(n)}</span></li>' for n in b["nonGoals"])
+        nongoals_html = f'<section><h2>Non-goals <span class="m">explicitly out of scope</span></h2><ul class="nongoals">{rows}</ul></section>'
+    if goals_html or nongoals_html:
+        parts.append(f'<div class="two">{goals_html}{nongoals_html}</div>' if goals_html and nongoals_html else (goals_html or nongoals_html))
+    if b.get("strategy"):
+        ps = "".join(f"<p>{rich(p)}</p>" for p in b["strategy"])
+        parts.append(f'<section><h2>Strategy &amp; how the work gets done</h2><div class="prose">{ps}</div></section>')
+    if b.get("finishLine"):
+        written = f'preserved from {E(" ".join((b.get("writtenAt") or "").split()[:2]))}' if b.get("writtenAt") else "preserved"
+        parts.append(f'<section><h2>Original finish line <span class="m">{written}</span></h2><div class="prose"><p>{rich(b["finishLine"])}</p></div></section>')
+    if b.get("decisions"):
+        rows = "".join(
+            f'<li><span class="dt">{E(d.get("at", ""))}</span><span class="dx"><b>{E(d.get("title", ""))}</b> {E(d.get("detail", ""))}</span></li>'
+            for d in b["decisions"])
+        parts.append(f'<section><h2>Key decisions</h2><ul class="dec-list">{rows}</ul></section>')
+    if amends:
+        am_note = "append-only · frozen at close" if is_frozen else "append-only · original brief above stays intact"
+        rows = "".join(
+            f'<li><div class="ah"><b>{E(a.get("title", ""))}</b>'
+            f'<time>{E(a.get("at", ""))}{(" · " + E(a["by"])) if a.get("by") else ""}</time></div>'
+            f'<p>{rich(a.get("detail", ""))}</p></li>'
+            for a in amends)
+        parts.append(f'<section><h2>Amendments <span class="m">{am_note}</span></h2><ul class="amend-list">{rows}</ul></section>')
+    hid = " hidden" if hidden else ""
+    return f'<div class="page tab-panel" id="panel-brief" role="tabpanel" aria-labelledby="tab-brief" data-panel="brief"{hid}>{"".join(parts)}</div>'
+
+
+def retrospective_panel(r, act, total_ms, hidden=False):
+    closed_str = stamp(r.get("closedAt", ""))
+    parts = [
+        f'<div class="frozen-bar"><span><b>{E(r.get("stateLabel", "Closed · finished"))}</b> {E(closed_str)}</span>'
+        f'<span>{E(r.get("frozenNote", "Retrospective frozen at close"))}</span></div>'
+    ]
+    sub = f'<p class="s">{E(r["sub"])}</p>' if r.get("sub") else ""
+    parts.append(f'<div><p class="lead">{rich(r.get("lead", ""))}</p>{sub}</div>')
+    fu = r.get("followUp")
+    if fu:
+        parts.append(f'<p class="s">{E(fu.get("text", ""))} <a class="act" href="{E(fu.get("href", "/"))}">{E(fu.get("linkText", "View"))} →</a></p>')
+    if r.get("beforeAfter"):
+        rows = "".join(
+            f'<li><span class="ba-k">{E(row["metric"])}</span><span class="ba-b">{E(row["before"])}</span>'
+            f'<span class="ba-arr">→</span><span class="ba-a">{E(row["after"])}</span>'
+            f'<span class="ba-n">{E(row.get("note", ""))}</span></li>'
+            for row in r["beforeAfter"])
+        note = f' <span class="m">{E(r["beforeAfterNote"])}</span>' if r.get("beforeAfterNote") else ""
+        parts.append(f'<section><h2>Before → After{note}</h2><ul class="ba-rows">{rows}</ul></section>')
+    cs = r.get("caseStudy")
+    if cs and cs.get("open"):
+        parts.append(report_blocks.render([{"title": cs["title"], "note": cs.get("note", ""), "parts": [{"open": cs["open"]}]}], {}, fill))
+    if r.get("costTime"):
+        cells = "".join(
+            f'<div><span class="st-k">{E(c["label"])}</span><span class="st-v">{E(c["value"])}</span>'
+            f'<span class="st-s">{E(c.get("sub", ""))}</span></div>'
+            for c in r["costTime"])
+        parts.append(f'<section><h2>Cost &amp; time <span class="m">honest accounting of what was and wasn’t tracked</span></h2><div class="stat-strip">{cells}</div></section>')
+    if r.get("whatShipped"):
+        rows = "".join(
+            f'<li><span class="ref">{E(s.get("ref", ""))}</span><span class="sx"><b>{E(s.get("title", ""))}</b> {E(s.get("detail", ""))}</span></li>'
+            for s in r["whatShipped"])
+        parts.append(f'<section><h2>What shipped</h2><ul class="ship-list">{rows}</ul></section>')
+    wdw = r.get("whatDidntWork") or []
+    dw = r.get("decisionsWhy") or []
+    if wdw or dw:
+        left_col = f'<section><h2>What didn’t work</h2><ul class="risks s">{"".join(f"<li>{rich(x)}</li>" for x in wdw)}</ul></section>' if wdw else ""
+        right_col = f'<section><h2>Decisions &amp; why</h2><ul class="risks s">{"".join(f"<li>{rich(x)}</li>" for x in dw)}</ul></section>' if dw else ""
+        parts.append(f'<div class="two">{left_col}{right_col}</div>' if left_col and right_col else (left_col or right_col))
+    if r.get("whatWasLeft"):
+        rows = []
+        for item in r["whatWasLeft"]:
+            detail = f' — {E(item["detail"])}' if item.get("detail") else ""
+            if item.get("href"):
+                meta_el = f'<a class="act" href="{E(item["href"])}">{E(item.get("meta", "Open"))}</a>'
+            else:
+                meta_el = f'<span class="m">{E(item.get("meta", ""))}</span>'
+            rows.append(f'<li>{glyph("idle")}<span><b>{E(item["title"])}</b>{detail}</span>{meta_el}</li>')
+        n_threads = len(act["open"]) + len(act["settled"])
+        n_commits = sum(d["count"] for d in act["commit_days"])
+        jump_bits = [f"{total_ms} milestones"]
+        if n_threads:
+            jump_bits.append(f"{n_threads} threads")
+        if n_commits:
+            jump_bits.append(f"{n_commits} commits")
+        jump = f'<button type="button" class="jump-link" data-jump-tab="work">Inspect all {", ".join(jump_bits)} →</button>'
+        parts.append(f'<section><h2>What was left <span class="m">not part of the closed finish line</span></h2><ul class="rows ms">{"".join(rows)}</ul>{jump}</section>')
+    hid = " hidden" if hidden else ""
+    return f'<div class="page tab-panel" id="panel-retrospective" role="tabpanel" aria-labelledby="tab-retrospective" data-panel="retrospective"{hid}>{"".join(parts)}</div>'
+
+
+def work_panel(gov, w, m, data, figures, found, act, hidden=True):
+    items = w["items"]
+    done = [x for x in items if x.get("status") == "done"]
+    open_ms = [x for x in items if x.get("status") != "done"]
+    is_closed = w["state"] == "closed"
+    n_open_t, n_settled_t = len(act["open"]), len(act["settled"])
+    total_commits = sum(d["count"] for d in act["commit_days"])
+
+    # Stat strip (3 columns)
+    ms_sub = f"{len(open_ms)} optional left out of finish line" if is_closed else (
+        f"{len(open_ms)} open" + (f" · ~{sum(x['estHoursLeft'] for x in open_ms if x.get('estHoursLeft') is not None):g} h est. left"
+                                  if open_ms and all(x.get("estHoursLeft") is not None for x in open_ms) else ""))
+    stat1 = f'<div><span class="st-k">Milestones</span><span class="st-v">{len(done)} of {len(items)} done</span><span class="st-s">{E(ms_sub or "All done")}</span></div>'
+    spent_val = (figures.get("cost.spent") or figures.get("spend.spent") or {}).get("value")
+    cap_val = (figures.get("cost.cap") or figures.get("spend.cap") or {}).get("value")
+    if spent_val is not None:
+        cap_s = f" of ${cap_val:,.0f}" if cap_val else ""
+        rem_s = f"${max(0, cap_val - spent_val):,.2f} remaining" if cap_val else "ledger counted"
+        stat2 = f'<div><span class="st-k">Spend (ledger counted)</span><span class="st-v">${spent_val:,.2f}{cap_s}</span><span class="st-s">{E(rem_s)}</span></div>'
+    else:
+        stat2 = f'<div><span class="st-k">Threads (7 d)</span><span class="st-v">{n_open_t} open · {n_settled_t} settled</span><span class="st-s">{E(act["resources"] or "No recent run time")}</span></div>'
+    if total_commits > 0:
+        peak = max(act["commit_days"], key=lambda d: d["count"])
+        stat3 = f'<div><span class="st-k">Commits (7 d)</span><span class="st-v">{total_commits} to fork/main</span><span class="st-s">Peak {peak["count"]} on {E(peak["label"].replace(" PT", ""))}</span></div>'
+    else:
+        eff_map = dict(effort(gov))
+        hrs = eff_map.get(w["name"])
+        hrs_val = f"{hrs} agent-h" if hrs else (act["resources"] or "Not recorded")
+        hrs_sub = f"{act['resources']} · includes waiting" if hrs and act["resources"] else "includes waiting"
+        stat3 = f'<div><span class="st-k">Agent run time (7 d)</span><span class="st-v">{E(hrs_val)}</span><span class="st-s">{E(hrs_sub)}</span></div>'
+
+    parts = [f'<div class="stat-strip">{stat1}{stat2}{stat3}</div>']
+
+    # Milestones list with filters
+    labels = {k: fill(v, figures) for k, v in (data.get("names") or {}).items()}
+    open_label = f"Optional ({len(open_ms)})" if is_closed else f"Open ({len(open_ms)})"
+    ms_rows = []
+    for x in items:
+        st = x.get("status") or "todo"
+        norm_st = "done" if st == "done" else ("in_progress" if st in ("in-progress", "in_progress") else "todo")
+        g_state = "closed" if norm_st == "done" else ("working" if norm_st == "in_progress" else "idle")
+        est = x.get("estHoursLeft")
+        est_s = "–" if norm_st == "done" else (f"{est:g} h" if est is not None else ("opt." if is_closed else "–"))
+        title = labels.get(x.get("id")) or x.get("name", x.get("id", ""))
+        basis = x.get("basis") or ""
+        basis_html = f'<span class="mb">{E(basis)}</span>' if basis else ""
+        ms_rows.append(
+            f'<li data-status="{norm_st}">{glyph(g_state)}'
+            f'<span class="mt"><span class="mid">{E(x.get("id", ""))}</span><b>{E(title)}</b></span>'
+            f'<span class="m nw">{E(est_s)}</span>{basis_html}</li>')
+    ms_note = f"{len(items)} total" + (" · frozen" if is_closed else "")
+    parts.append(
+        f'<section><div class="work-bar"><h2>Milestones <span class="m">{ms_note}</span></h2>'
+        f'<div class="filters" role="group" aria-label="Filter milestones">'
+        f'<button type="button" data-ms-filter="all" aria-pressed="true">All ({len(items)})</button>'
+        f'<button type="button" data-ms-filter="open" aria-pressed="false">{open_label}</button>'
+        f'<button type="button" data-ms-filter="done" aria-pressed="false">Done ({len(done)})</button>'
+        f'</div></div><ul class="ms-work">{"".join(ms_rows)}</ul></section>')
+
+    # Threads
+    def render_threads(rows):
+        out = []
+        for t in rows:
+            run_cls = " run" if t["status"] == "running" else ""
+            if t["href"]:
+                link = f'<a href="{E(t["href"])}" title="Open in T3 Code">{E(t["title"])}<span class="ext">↗</span></a>'
+            else:
+                link = E(t["title"])
+            out.append(
+                f'<li><span class="th-t">{link}</span>'
+                f'<span class="th-m m">{E(t["model"])}</span>'
+                f'<span class="th-st{run_cls}">{E(t["status"])}</span>'
+                f'<span class="th-num">{E(t["hours"])}</span>'
+                f'<span class="th-num">{E(t["last"])}</span></li>')
+        return f'<ul class="threads">{"".join(out)}</ul>'
+
+    if act["open"]:
+        parts.append(f'<section><h2>Open threads <span class="m">{n_open_t} · desktop links open T3 Code</span></h2>{render_threads(act["open"])}</section>')
+    if act["settled"]:
+        shown_s = act["settled"][:12]
+        s_note = f"{n_settled_t} total · {len(shown_s)} newest shown" if n_settled_t > len(shown_s) else f"{n_settled_t} settled this week"
+        parts.append(f'<section><h2>Settled this week <span class="m">{s_note}</span></h2>{render_threads(shown_s)}</section>')
+
+    # Commits
+    if total_commits > 0:
+        peak_c = max(d["count"] for d in act["commit_days"]) or 1
+        bars = "".join(
+            f'<span{" class=on" if d["count"] > 0 else ""} style="height:{max(4, round(d["count"] / peak_c * 100))}%" title="{E(d["label"])}: {d["count"]}"></span>'
+            for d in act["commit_days"])
+        aria = "Commits per day: " + ", ".join(f"{d['label']}: {d['count']}" for d in act["commit_days"])
+        log_html = ""
+        if act["recent_commits"]:
+            c_rows = "".join(f'<li><span class="m">{E(c["when"])}</span> {E(c["text"])}</li>' for c in act["recent_commits"][:12])
+            log_html = f'<details class="more" data-key="commits"><summary>Recent commit log ({len(act["recent_commits"])})</summary><ul class="ev-list">{c_rows}</ul></details>'
+        parts.append(f'<section><h2>Shipped commits <span class="m">{total_commits} matching in 7 days</span></h2><div class="commit-bars" role="img" aria-label="{E(aria)}">{bars}</div>{log_html}</section>')
+
+    # Evidence & artifacts
+    links = m.get("links") or []
+    if links:
+        ev_rows = []
+        for item in links:
+            if isinstance(item, dict):
+                lbl = item.get("label") or item.get("url") or ""
+                url = item.get("url") or ""
+                if url.startswith("t3code://"):
+                    ev_rows.append(f'<li><a class="act" href="{E(url)}">{E(lbl)} ↗</a></li>')
+                else:
+                    clean_url = url.replace("file://", "")
+                    ev_rows.append(f'<li><b>{E(lbl)}:</b> <code>{E(clean_url)}</code></li>')
+            else:
+                ev_rows.append(f'<li><code>{E(str(item))}</code></li>')
+        parts.append(f'<section><h2>Evidence &amp; artifacts</h2><ul class="ev-list">{"".join(ev_rows)}</ul></section>')
+
+    if figures:
+        parts.append(sources_block(figures))
+    if figures or found:
+        parts.append(checks_block(found))
+    parts.append(f'<p class="m"><a class="act" href="{href(w["id"])}?full=1">Full manager report: goals, threads, evidence</a></p>')
+    hid = " hidden" if hidden else ""
+    return f'<div class="page tab-panel" id="panel-work" role="tabpanel" aria-labelledby="tab-work" data-panel="work"{hid}>{"".join(parts)}</div>'
+
+
 def report(gov, rows, ws, mtime, env):
     streams = workstreams(gov, rows)
     w = next(x for x in streams if x["id"] == ws)
     data, m, figures = view(ws), milestones(ws), facts(ws)
+    b_data, r_data = brief(ws), retrospective(ws)
+    use_tabs = bool(b_data or r_data)
     trials, spend, errors, fields = chart_data(data, figures)
     found = problems(ws)
     names = {s["id"]: s["name"] for s in streams}
-    status = f'<span class="st">{glyph(w["state"])}{SAY[w["state"]]}</span>'
+    state_label = r_data.get("stateLabel", SAY[w["state"]]) if r_data else SAY[w["state"]]
+    status = f'<span class="st">{glyph(w["state"])}{E(state_label)}</span>'
     if w["health"].get("label"):
         proposed = ' <span class="m">proposed</span>' if w["health"].get("proposed") else ""
         review = ' <span class="m">needs review</span>' if w["health"].get("review") else ""
@@ -1043,7 +1351,12 @@ def report(gov, rows, ws, mtime, env):
     if any(p["level"] == "fail" for p in found):
         status += f'<a class="act off" href="#checks">{sum(1 for p in found if p["level"] == "fail")} figure problem(s)</a>'
     updated = m.get("updated", "")
-    right = (f"report {E(stamp(updated))} · " if updated else "") + refresh_chip(mtime)
+    if r_data and r_data.get("closedAt"):
+        right = f"closed {E(stamp(r_data['closedAt']))} · Frozen · " + refresh_chip(mtime)
+    elif data.get("counted"):
+        right = f"counted {E(stamp(data['counted']))} · " + refresh_chip(mtime)
+    else:
+        right = (f"report {E(stamp(updated))} · " if updated else "") + refresh_chip(mtime)
 
     exec_now = ((m.get("exec") or {}).get("now") or "").strip()
     view_lead = data.get("lead") or data.get("line") or ""
@@ -1069,10 +1382,14 @@ def report(gov, rows, ws, mtime, env):
         older = ""  # the header and the sources table carry the times
     body = [f'<div><p class="lead">{lead}</p>{why}{older}</div>', ask_list(mine, with_source=False) if mine or not composed else ""]
 
+    act = ws_activity(gov, ws) if use_tabs else None
+    n_threads = (len(act["open"]) + len(act["settled"])) if act else 0
+    jump_label = f"All {w['total']} milestones" + (f" & {n_threads} threads" if n_threads else "") + " →" if use_tabs else ""
+
     first = trials_block(trials, spend) if trials else ""
     labels = {k: fill(v, figures) for k, v in (data.get("names") or {}).items()}
     after = [dict(a, text=fill(a["text"], figures)) for a in data.get("after") or []]
-    left_html = left_block(w["items"], labels, after, (figures.get("cost.spent") or {}).get("value"))
+    left_html = left_block(w["items"], labels, after, (figures.get("cost.spent") or {}).get("value"), jump_label=jump_label)
     if composed:
         body.append(report_blocks.render(composed, figures, fill, left_html))
     else:
@@ -1104,9 +1421,59 @@ def report(gov, rows, ws, mtime, env):
         if m.get("finishLine"):
             risks += f'<details class="more"><summary>Finish line</summary><p class="s">{E(m["finishLine"])}</p></details>'
         body.append(f"<section><h2>Risks</h2>{risks}</section>")
-    if figures:
-        body.append(sources_block(figures))
-    if figures or found:
-        body.append(checks_block(found))
-    body.append(f'<p class="m"><a class="act" href="{href(ws)}?full=1">Full manager report: goals, threads, evidence</a></p>')
-    return head(w["name"], status, right) + f'<div class="page">{"".join(body)}</div>'
+
+    if not use_tabs:
+        if figures:
+            body.append(sources_block(figures))
+        if figures or found:
+            body.append(checks_block(found))
+        body.append(f'<p class="m"><a class="act" href="{href(ws)}?full=1">Full manager report: goals, threads, evidence</a></p>')
+        return head(w["name"], status, right) + f'<div class="page">{"".join(body)}</div>'
+
+    # V2 tabbed workstream report
+    tab_defs = []
+    panels = []
+    if r_data:
+        # Closed pilot: 4 tabs — Retrospective (landing) | Overview | Brief | Work
+        tab_defs.append(("retrospective", "Retrospective", ""))
+        panels.append(retrospective_panel(r_data, act, w["total"], hidden=False))
+        tab_defs.append(("overview", "Overview", "frozen"))
+        panels.append(f'<div class="page tab-panel" id="panel-overview" role="tabpanel" aria-labelledby="tab-overview" data-panel="overview" hidden>{"".join(body)}</div>')
+    else:
+        # Live pilot: 3 tabs — Overview (landing) | Brief | Work
+        tab_defs.append(("overview", "Overview", ""))
+        panels.append(f'<div class="page tab-panel" id="panel-overview" role="tabpanel" aria-labelledby="tab-overview" data-panel="overview">{"".join(body)}</div>')
+
+    if b_data:
+        n_amends = len(b_data.get("amendments") or [])
+        am_chip = f"{n_amends} amend." if n_amends else ""
+        tab_defs.append(("brief", "Brief", am_chip))
+        panels.append(brief_panel(b_data, hidden=True))
+
+    work_chip = f'{w["done"]}/{w["total"]}' + (f' · {n_threads} threads' if n_threads else '')
+    tab_defs.append(("work", "Work", work_chip))
+    panels.append(work_panel(gov, w, m, data, figures, found, act, hidden=True))
+
+    tab_btns = []
+    for i, (tid, label, chip) in enumerate(tab_defs):
+        sel = "true" if i == 0 else "false"
+        tidx = "" if i == 0 else ' tabindex="-1"'
+        c_html = f' <span class="tc">{E(chip)}</span>' if chip else ""
+        tab_btns.append(f'<button type="button" role="tab" id="tab-{tid}" data-tab="{tid}" aria-controls="panel-{tid}" aria-selected="{sel}"{tidx}>{E(label)}{c_html}</button>')
+
+    if r_data:
+        tab_note = r_data.get("tabNote") or "Frozen at close"
+    else:
+        spent_val = (figures.get("cost.spent") or figures.get("spend.spent") or {}).get("value")
+        cap_val = (figures.get("cost.cap") or figures.get("spend.cap") or {}).get("value")
+        if spent_val is not None and cap_val:
+            tab_note = f"Live · ${spent_val:,.2f} / ${cap_val:,.0f} cap"
+        elif spent_val is not None:
+            tab_note = f"Live · ${spent_val:,.2f} spent"
+        else:
+            tab_note = "Live"
+
+    head_wrap = (f'<div class="head-wrap">{head(w["name"], status, right)}'
+                 f'<nav class="ws-tabs" role="tablist" aria-label="Workstream report views">'
+                 f'{"".join(tab_btns)}<span class="tab-note">{E(tab_note)}</span></nav></div>')
+    return head_wrap + "".join(panels)

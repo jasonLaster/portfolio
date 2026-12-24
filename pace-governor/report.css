@@ -208,3 +208,102 @@ main.v2 .plot{max-width:560px}
 @media(max-width:820px){main.v2 .anat>li{grid-template-columns:18px minmax(0,1fr)}main.v2 .anat>li>.s{grid-column:2;margin-top:4px}main.v2 .ex{padding:14px}}
 @media(max-width:520px){main.v2 .plot svg text{font-size:16px}}
 main.v2 .ex>:first-child{margin-top:0}
+
+/* V2 workstream report tabs, Brief, Retrospective, and Work tab. Uses app tokens only. */
+main.v2 .head-wrap{position:sticky;top:0;z-index:3;background:var(--bg);border-bottom:1px solid var(--line)}
+main.v2 .head-wrap .head{position:static;border-bottom:0;padding-bottom:6px;min-height:46px}
+main.v2 .ws-tabs{display:flex;align-items:center;gap:22px;padding:0 32px;min-height:36px}
+main.v2 .ws-tabs [role=tab]{font:inherit;font-size:var(--t-small);color:var(--ink3);background:none;border:0;padding:8px 0 9px;margin-bottom:-1px;border-bottom:2px solid transparent;cursor:pointer;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+main.v2 .ws-tabs [role=tab]:hover{color:var(--ink)}
+main.v2 .ws-tabs [role=tab][aria-selected=true]{color:var(--ink);font-weight:600;border-bottom-color:var(--ink)}
+main.v2 .ws-tabs .tc{font-size:var(--t-meta);font-weight:400;color:var(--ink3)}
+main.v2 .ws-tabs .tab-note{margin-left:auto;font-size:var(--t-meta);color:var(--ink3);white-space:nowrap}
+main.v2 .tab-panel[hidden]{display:none}
+main.v2 .jump-link{display:inline-flex;align-items:center;gap:4px;margin-top:10px;font-size:var(--t-small);color:var(--live-ink);cursor:pointer;background:none;border:0;padding:0;font-family:inherit}
+main.v2 .jump-link:hover{text-decoration:underline}
+
+/* Brief tab */
+main.v2 .brief-meta{display:flex;flex-wrap:wrap;gap:6px 20px;padding-bottom:12px;border-bottom:1px solid var(--line);font-size:var(--t-meta);color:var(--ink3)}
+main.v2 .brief-meta b{color:var(--ink2);font-weight:600}
+main.v2 .prose{max-width:68ch;display:grid;gap:10px;margin-top:10px;color:var(--ink2);line-height:1.58}
+main.v2 .prose b,main.v2 .prose strong{color:var(--ink);font-weight:600}
+main.v2 .prose code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:var(--t-meta);color:var(--ink);background:var(--hover);padding:1px 4px;border-radius:3px}
+main.v2 .goal-list{margin-top:4px}
+main.v2 .goal-list>li{display:grid;grid-template-columns:34px minmax(0,1fr);gap:2px 12px;padding:10px 0;border-bottom:1px solid var(--line);align-items:baseline}
+main.v2 .goal-list .gid{font-size:var(--t-meta);font-weight:600;color:var(--ink3)}
+main.v2 .goal-list .gm{display:block;font-size:var(--t-small);color:var(--ink2);margin-top:2px}
+main.v2 .nongoals{margin-top:6px}
+main.v2 .nongoals>li{padding:7px 0;border-bottom:1px solid var(--line);color:var(--ink2);font-size:var(--t-small);display:grid;grid-template-columns:14px minmax(0,1fr);gap:8px}
+main.v2 .nongoals .dash{color:var(--ink3)}
+main.v2 .dec-list>li{display:grid;grid-template-columns:112px minmax(0,1fr);gap:2px 16px;padding:9px 0;border-bottom:1px solid var(--line);align-items:baseline}
+main.v2 .dec-list .dt{font-size:var(--t-meta);color:var(--ink3)}
+main.v2 .dec-list .dx{font-size:var(--t-small);color:var(--ink2);min-width:0}
+main.v2 .dec-list .dx b{color:var(--ink)}
+main.v2 .amend-list{margin-top:8px;display:grid;gap:14px}
+main.v2 .amend-list>li{border-left:2px solid var(--line);padding:2px 0 2px 14px}
+main.v2 .amend-list .ah{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;font-size:var(--t-small)}
+main.v2 .amend-list .ah b{color:var(--ink)}
+main.v2 .amend-list .ah time{font-size:var(--t-meta);color:var(--ink3)}
+main.v2 .amend-list p{margin-top:4px;font-size:var(--t-small);color:var(--ink2);max-width:68ch}
+
+/* Retrospective tab (closed workstream) */
+main.v2 .frozen-bar{display:flex;flex-wrap:wrap;gap:6px 18px;padding-bottom:12px;border-bottom:1px solid var(--line);font-size:var(--t-meta);color:var(--ink3);align-items:center}
+main.v2 .frozen-bar b{color:var(--ink);font-weight:600}
+main.v2 .stat-strip{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px 24px;padding:12px 0;border-bottom:1px solid var(--line)}
+main.v2 .stat-strip .st-k{display:block;font-size:var(--t-meta);color:var(--ink3)}
+main.v2 .stat-strip .st-v{display:block;font-size:var(--t-lead);font-weight:600;color:var(--ink);margin-top:2px;letter-spacing:-.01em}
+main.v2 .stat-strip .st-s{display:block;font-size:var(--t-meta);color:var(--ink2);margin-top:2px}
+main.v2 .ba-rows>li{display:grid;grid-template-columns:minmax(130px,1.15fr) minmax(82px,.75fr) 16px minmax(105px,.85fr) minmax(140px,1.25fr);gap:2px 10px;padding:9px 0;border-bottom:1px solid var(--line);align-items:baseline;font-size:var(--t-small)}
+main.v2 .ba-rows .ba-k{color:var(--ink);font-weight:500}
+main.v2 .ba-rows .ba-b{color:var(--ink3)}
+main.v2 .ba-rows .ba-arr{color:var(--ink3);text-align:center}
+main.v2 .ba-rows .ba-a{color:var(--ink);font-weight:600}
+main.v2 .ba-rows .ba-n{color:var(--ink2);font-size:var(--t-meta)}
+main.v2 .ship-list>li{display:grid;grid-template-columns:92px minmax(0,1fr);gap:2px 14px;padding:9px 0;border-bottom:1px solid var(--line);align-items:baseline;font-size:var(--t-small)}
+main.v2 .ship-list .ref{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:var(--t-meta);color:var(--ink3)}
+main.v2 .ship-list .sx{color:var(--ink2);min-width:0}
+main.v2 .ship-list .sx b{color:var(--ink)}
+main.v2 .ship-list a{color:var(--live-ink)}
+
+/* Work tab */
+main.v2 .work-bar{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:8px 16px;border-bottom:1px solid var(--line)}
+main.v2 .work-bar h2{font-size:var(--t-body);font-weight:600;display:flex;align-items:baseline;gap:8px;padding-bottom:8px}
+main.v2 .work-bar .filters{border-bottom:0}
+main.v2 .ms-work>li{display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:2px 10px;padding:10px 0;border-bottom:1px solid var(--line);align-items:baseline}
+main.v2 .ms-work .g{align-self:start;margin-top:4px}
+main.v2 .ms-work .mt{color:var(--ink);font-size:var(--t-small)}
+main.v2 .ms-work .mid{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:var(--t-meta);color:var(--ink3);margin-right:6px}
+main.v2 .ms-work .mb{grid-column:2/4;font-size:var(--t-meta);color:var(--ink2);margin-top:3px;line-height:1.45}
+main.v2 .ms-work>li[hidden]{display:none}
+main.v2 .threads>li{display:grid;grid-template-columns:minmax(0,1fr) 118px 62px 54px 66px;gap:2px 12px;padding:9px 0;border-bottom:1px solid var(--line);align-items:baseline;font-size:var(--t-small)}
+main.v2 .threads .th-t{min-width:0;overflow-wrap:anywhere}
+main.v2 .threads .th-t a{color:var(--ink);font-weight:500}
+main.v2 .threads .th-t a:hover{color:var(--live-ink)}
+main.v2 .threads .th-t .ext{color:var(--live-ink);font-size:var(--t-meta);margin-left:3px}
+main.v2 .threads .th-st{font-size:var(--t-meta);color:var(--ink3)}
+main.v2 .threads .th-st.run{color:var(--live-ink);font-weight:600}
+main.v2 .threads .th-num{text-align:right;font-size:var(--t-meta);color:var(--ink3);white-space:nowrap}
+main.v2 .ev-list>li{padding:7px 0;border-bottom:1px solid var(--line);font-size:var(--t-small);color:var(--ink2);overflow-wrap:anywhere}
+main.v2 .ev-list code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:var(--t-meta);color:var(--ink3)}
+main.v2 .commit-bars{display:flex;align-items:flex-end;gap:4px;height:36px;margin-top:10px;max-width:240px}
+main.v2 .commit-bars span{flex:1;background:var(--track);border-radius:2px 2px 0 0;min-height:2px}
+main.v2 .commit-bars span.on{background:var(--ink3)}
+
+@media(max-width:820px){
+  main.v2 .ws-tabs{padding:0 16px;gap:16px;overflow-x:auto}
+  main.v2 .ws-tabs .tab-note{display:none}
+  main.v2 .ws-tabs .tc{display:none}
+  main.v2 .stat-strip{grid-template-columns:1fr;gap:12px}
+  main.v2 .ba-rows>li{grid-template-columns:minmax(0,1fr) auto;gap:2px 8px}
+  main.v2 .ba-rows .ba-k{grid-column:1/-1;font-weight:600}
+  main.v2 .ba-rows .ba-b{grid-column:1}
+  main.v2 .ba-rows .ba-arr{display:none}
+  main.v2 .ba-rows .ba-a{grid-column:2;text-align:right}
+  main.v2 .ba-rows .ba-n{grid-column:1/-1}
+  main.v2 .dec-list>li,main.v2 .ship-list>li{grid-template-columns:1fr;gap:2px}
+  main.v2 .threads>li{grid-template-columns:minmax(0,1fr) auto;gap:2px 10px}
+  main.v2 .threads .th-t{grid-column:1/-1}
+  main.v2 .threads .th-m{grid-column:1;font-size:var(--t-meta);color:var(--ink3)}
+  main.v2 .threads .th-st{grid-column:2;text-align:right}
+  main.v2 .threads .th-num{display:none}
+}

@@ -17,6 +17,30 @@ def sha(value):
     return hashlib.sha256(value.encode()).hexdigest()
 
 
+def _strip_div_blocks(text, open_pat):
+    """Remove every <div ...>...</div> matching open_pat, balancing nested <div> tags."""
+    out = []
+    pos = 0
+    tag_re = re.compile(r"<div\b|</div\s*>", re.I)
+    for m in re.finditer(open_pat, text, re.S | re.I):
+        if m.start() < pos:
+            continue
+        out.append(text[pos:m.start()])
+        depth = 1
+        end = m.end()
+        for t in tag_re.finditer(text, m.end()):
+            if t.group(0).lower().startswith("</"):
+                depth -= 1
+            else:
+                depth += 1
+            if depth == 0:
+                end = t.end()
+                break
+        pos = end
+    out.append(text[pos:])
+    return "".join(out)
+
+
 def public_pages(pages):
     """Sanitize rendered v2 pages for optional public read-only publication."""
     rules = []
@@ -28,10 +52,30 @@ def public_pages(pages):
             rules = []
     out = {}
     for name, body in pages.items():
+        # Strip private Brief and Work tab panels, their tab buttons, and jump-to-Work links.
+        clean = _strip_div_blocks(body, r"""<div\b[^>]*data-panel=['"]?(?:brief|work)['"]?[^>]*>""")
+        clean = re.sub(
+            r"""<button\b[^>]*data-tab=['"]?(?:brief|work)['"]?[^>]*>.*?</button>""",
+            "",
+            clean,
+            flags=re.S | re.I,
+        )
+        clean = re.sub(
+            r"""<button\b[^>]*data-jump-tab=['"]?work['"]?[^>]*>.*?</button>""",
+            "",
+            clean,
+            flags=re.S | re.I,
+        )
+        # If fewer than 2 tabs remain (e.g. Overview only), drop the tab bar entirely.
+        def _clean_tabbar(m):
+            nav = m.group(0)
+            tabs = re.findall(r"""\brole=['"]?tab(?=['"\s>])""", nav, re.I)
+            return nav if len(tabs) >= 2 else ""
+        clean = re.sub(r"""<nav\b[^>]*class=['"][^'"]*ws-tabs[^'"]*['"][^>]*>.*?</nav>""", _clean_tabbar, clean, flags=re.S | re.I)
         clean = re.sub(
             r"""<a\b[^>]*href=['"]?(?:t3code://|/refresh|[^'">\s]*\?full=1)[^>]*>.*?</a>""",
             "",
-            body,
+            clean,
             flags=re.S | re.I,
         )
         clean = re.sub(r"/Users/[^/\s\"'<>]+/", "~/", clean)

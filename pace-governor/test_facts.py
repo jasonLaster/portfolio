@@ -176,5 +176,127 @@ class Pages(unittest.TestCase):
     def test_missing_figures_drop_the_block(self):
         self.assertEqual(ui.chart_data({"errors": {}}, {}), (None, None, None, None))
 
+    def _setup_ws(self, ws_id, *, closed=False, view_data=None, brief_data=None, retro_data=None):
+        gov = tempfile.mkdtemp()
+        for folder in ("facts", "views", "milestones", "briefs", "retrospectives"):
+            os.makedirs(f"{TMP}/{folder}", exist_ok=True)
+        with open(f"{gov}/portfolio.json", "w") as handle:
+            json.dump({"workstreams": [{"id": ws_id, "name": ws_id.title(), "priority": 3, "closed": closed}]}, handle)
+        with open(f"{TMP}/milestones/{ws_id}.json", "w") as handle:
+            json.dump({
+                "workstream": ws_id, "updated": "2026-12-24 12:00 PM PT", "summary": "Summary line",
+                "milestones": [{"id": "M1", "name": "First step", "status": "done", "basis": "Done"},
+                               {"id": "M2", "name": "Second step", "status": "todo", "estHoursLeft": 1, "basis": "Next"}],
+                "links": [{"label": "Note", "url": "/Users/alice/private/note.md"}],
+            }, handle)
+        if view_data is not None:
+            with open(f"{TMP}/views/{ws_id}.json", "w") as handle:
+                json.dump(view_data, handle)
+        if brief_data is not None:
+            with open(f"{TMP}/briefs/{ws_id}.json", "w") as handle:
+                json.dump(brief_data, handle)
+        if retro_data is not None:
+            with open(f"{TMP}/retrospectives/{ws_id}.json", "w") as handle:
+                json.dump(retro_data, handle)
+        return gov
+
+    def _load_cloud_sync(self):
+        import importlib.util, sys
+        here = os.path.dirname(os.path.abspath(__file__))
+        for cand in (os.path.join(os.path.dirname(here), "cloud", "sync.py"),
+                     os.path.expanduser("~/.portfolio-cloud/sync.py")):
+            if os.path.exists(cand):
+                folder = os.path.dirname(cand)
+                sys.path.insert(0, folder)
+                try:
+                    spec = importlib.util.spec_from_file_location("cloud_sync", cand)
+                    mod = importlib.util.module_from_spec(spec)
+                    spec.loader.exec_module(mod)
+                    return mod
+                finally:
+                    if sys.path[:1] == [folder]:
+                        sys.path.pop(0)
+        return None
+
+    def test_v2_live_three_tabs_and_public_strip(self):
+        brief_data = {
+            "workstream": "livews", "maintainer": "Live manager", "writtenAt": "23 Dec 2026",
+            "status": "live", "frozenAt": None,
+            "problem": ["Private problem text"], "audience": ["Patients"],
+            "goals": [{"id": "G1", "text": "Goal one", "measure": "100%"}],
+            "nonGoals": ["Not this"], "strategy": ["Plain English strategy"],
+            "finishLine": "Original finish",
+            "amendments": [{"at": "24 Dec", "by": "Owner", "title": "Amend 1", "detail": "Private amend detail"}],
+        }
+        gov = self._setup_ws("livews", brief_data=brief_data)
+        html = ui.report(gov, {}, "livews", 1700000000, "env1")
+        self.assertIn('id="tab-overview"', html)
+        self.assertIn('id="tab-brief"', html)
+        self.assertIn('id="tab-work"', html)
+        self.assertNotIn('id="tab-retrospective"', html)
+        self.assertIn('data-tab="overview" aria-controls="panel-overview" aria-selected="true"', html)
+        self.assertIn("Private problem text", html)
+        self.assertIn("1 amend.", html)
+        self.assertIn('data-jump-tab="work"', html)
+        # Public stripping removes Brief, Work, jump links, and the single-tab bar
+        mod = self._load_cloud_sync()
+        if mod:
+            pub = mod.public_pages({"ws-livews.html": html})["ws-livews.html"]
+            self.assertNotIn("Private problem text", pub)
+            self.assertNotIn("Private amend detail", pub)
+            self.assertNotIn('data-panel="brief"', pub)
+            self.assertNotIn('data-panel="work"', pub)
+            self.assertNotIn('data-jump-tab="work"', pub)
+            self.assertNotIn('class="ws-tabs"', pub)
+            self.assertNotIn("/Users/alice/", pub)
+            self.assertIn('id="panel-overview"', pub)
+
+    def test_v2_closed_four_tabs_and_public_strip(self):
+        brief_data = {
+            "workstream": "closedws", "maintainer": "Closed manager", "writtenAt": "21 Dec 2026",
+            "status": "frozen", "frozenAt": "24 Dec, 10:52 AM PT",
+            "problem": ["Secret brief problem"], "goals": [{"id": "G1", "text": "G1", "measure": "M1"}],
+            "amendments": [{"at": "24 Dec", "title": "Closed", "detail": "Done"}],
+        }
+        retro_data = {
+            "workstream": "closedws", "closedAt": "2026-12-24 10:52 AM PT", "stateLabel": "Closed · finished",
+            "lead": "**Finished everything.**", "sub": "Scope note.",
+            "followUp": {"text": "Moved ask to", "linkText": "OnCo app", "href": "/ws-explorer.html"},
+            "beforeAfter": [{"metric": "Notes", "before": "10", "after": "100", "note": "All done"}],
+            "costTime": [{"label": "Spend", "value": "Not recorded", "sub": "No ledger"}],
+            "whatShipped": [{"ref": "Ed. 1", "title": "Shipped", "detail": "live"}],
+            "whatDidntWork": ["**Gap:** something"], "decisionsWhy": ["**Why:** reason"],
+            "whatWasLeft": [{"title": "Follow-up", "detail": "moved", "meta": "OnCo app →", "href": "/ws-explorer.html"}],
+        }
+        gov = self._setup_ws("closedws", closed=True, brief_data=brief_data, retro_data=retro_data)
+        html = ui.report(gov, {}, "closedws", 1700000000, "env1")
+        for tid in ("retrospective", "overview", "brief", "work"):
+            self.assertIn(f'id="tab-{tid}"', html)
+            self.assertIn(f'id="panel-{tid}"', html)
+        self.assertIn('data-tab="retrospective" aria-controls="panel-retrospective" aria-selected="true"', html)
+        self.assertIn("/ws-explorer.html", html)
+        mod = self._load_cloud_sync()
+        if mod:
+            pub = mod.public_pages({"ws-closedws.html": html})["ws-closedws.html"]
+            self.assertIn('id="tab-retrospective"', pub)
+            self.assertIn('id="tab-overview"', pub)
+            self.assertNotIn('id="tab-brief"', pub)
+            self.assertNotIn('id="tab-work"', pub)
+            self.assertNotIn("Secret brief problem", pub)
+            self.assertNotIn('data-panel="brief"', pub)
+            self.assertNotIn('data-panel="work"', pub)
+            self.assertNotIn('data-jump-tab="work"', pub)
+            self.assertNotIn("t3code://", pub)
+            self.assertNotIn("/Users/alice/", pub)
+
+    def test_asks_only_view_renders_without_collector(self):
+        gov = self._setup_ws("askonly", view_data={"asks": [{"text": "Approve?", "detail": "Changes 80 items.", "note": "Not approved yet.", "asOf": "2026-12-24 11:25 AM PT"}]})
+        html = ui.report(gov, {}, "askonly", 1700000000, "env1")
+        self.assertNotIn('role="tablist"', html)
+        self.assertIn("Approve?", html)
+        self.assertIn("Changes 80 items.", html)
+        ov = ui.overview(gov, {}, 1700000000)
+        self.assertIn("Approve?", ov)
+
 if __name__ == "__main__":
     unittest.main()

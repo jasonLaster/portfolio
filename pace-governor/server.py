@@ -411,6 +411,33 @@ document.addEventListener('keydown',function(e){if((e.metaKey||e.ctrlKey)&&e.cod
                   "fillDesignTokens();document.addEventListener('portfolio-updated',fillDesignTokens);"
                   "try{matchMedia('(prefers-color-scheme:dark)').addEventListener('change',fillDesignTokens)}catch(e){}")
         html = html.replace("</body>", f"<script>{tok_js}</script></body>", 1)
+    if match and new is not None and 'role="tablist"' in new:
+        tabs_js = (
+            "window.initWsTabs=function(activeTab,activeMs){"
+            "var tabs=[...document.querySelectorAll('.ws-tabs [role=tab]')],panels=[...document.querySelectorAll('.tab-panel')];"
+            "if(!tabs.length)return;"
+            "function activate(id,pushHash){"
+            "var target=tabs.find(function(t){return t.dataset.tab===id})||tabs[0];if(!target)return;var tid=target.dataset.tab;"
+            "tabs.forEach(function(t){var on=t.dataset.tab===tid;t.setAttribute('aria-selected',on?'true':'false');t.tabIndex=on?0:-1});"
+            "panels.forEach(function(p){p.hidden=p.dataset.panel!==tid});"
+            "if(pushHash&&location.hash!=='#'+tid)history.replaceState(null,'','#'+tid)}"
+            "tabs.forEach(function(t,i){t.onclick=function(){activate(t.dataset.tab,true)};"
+            "t.onkeydown=function(e){"
+            "if(e.key==='ArrowRight'){e.preventDefault();var n=tabs[(i+1)%tabs.length];activate(n.dataset.tab,true);n.focus()}"
+            "else if(e.key==='ArrowLeft'){e.preventDefault();var p=tabs[(i-1+tabs.length)%tabs.length];activate(p.dataset.tab,true);p.focus()}"
+            "else if(e.key==='Home'){e.preventDefault();activate(tabs[0].dataset.tab,true);tabs[0].focus()}"
+            "else if(e.key==='End'){e.preventDefault();activate(tabs[tabs.length-1].dataset.tab,true);tabs[tabs.length-1].focus()}"
+            "}});"
+            "document.querySelectorAll('[data-jump-tab]').forEach(function(el){el.onclick=function(e){e.preventDefault();activate(el.dataset.jumpTab,true);window.scrollTo(0,0)}});"
+            "var initial=activeTab||new URLSearchParams(location.search).get('tab')||location.hash.replace(/^#/,'');"
+            "if(initial)activate(initial,false);"
+            "var mBtns=[...document.querySelectorAll('[data-ms-filter]')],mRows=[...document.querySelectorAll('.ms-work>li')];"
+            "function applyMs(f){mBtns.forEach(function(b){b.setAttribute('aria-pressed',b.dataset.msFilter===f?'true':'false')});"
+            "mRows.forEach(function(r){var st=r.dataset.status;r.hidden=(f==='open'&&st==='done')||(f==='done'&&st!=='done')})}"
+            "mBtns.forEach(function(b){b.onclick=function(){applyMs(b.dataset.msFilter)}});"
+            "if(activeMs)applyMs(activeMs)};initWsTabs();"
+        )
+        html = html.replace("</body>", f"<script>{tabs_js}</script></body>", 1)
     with open(os.path.join(CODE, "live.js")) as script:
         html = html.replace("</body>", "<script>" + script.read() + "</script></body>", 1)
     return html
@@ -440,7 +467,7 @@ def file_version(path):
 def page_version(path):
     name = os.path.basename(path) or "portfolio.html"
     data = pathlib.Path(DB).parent
-    sources = [data / "views", data / "milestones", data / "facts", data / "examples"]
+    sources = [data / "views", data / "milestones", data / "facts", data / "examples", data / "briefs", data / "retrospectives"]
     parts = [sorted(pending_batches()), file_version(os.path.join(GOV, name)), file_version(DB), file_version(DB + "-wal"),
              [file_version(str(f)) for folder in sources for f in sorted(folder.glob("*.json"))],
              [file_version(os.path.join(CODE, f)) for f in ("ui.py", "blocks.py", "frame.css", "report.css")]]
@@ -453,6 +480,8 @@ def inputs():
         "portfolio.json", "prd.json", "cost.json", "budget.json", "decisions.md",
         "portfolio-notes.html", "report.html")]
     files.extend(sorted((pathlib.Path(DB).parent / "milestones").glob("*.json")))
+    files.extend(sorted((pathlib.Path(DB).parent / "briefs").glob("*.json")))
+    files.extend(sorted((pathlib.Path(DB).parent / "retrospectives").glob("*.json")))
     versions = tuple((str(p), file_version(p)) for p in files)
     with contextlib.closing(sqlite3.connect(f"file:{DB}?mode=ro", uri=True, timeout=1)) as db:
         actions = db.execute("select * from actions order by rowid").fetchall()
