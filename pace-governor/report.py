@@ -251,14 +251,17 @@ for p in ("claude_code", "codex", "gemini", "claude_gpt_agy"):
     est_now = series(p)[-1]
     est_last[p] = est_now
     mb = measured_burn(p) if p in ("gemini", "claude_gpt_agy") else None
-    idle = p in ("gemini", "claude_gpt_agy") and sum(m["now"] for (g, pk), m in meta.items() if pk == p) == 0
+    active = sum(m["now"] for (g, pk), m in meta.items() if pk == p)
+    idle = active == 0 and (p in ("gemini", "claude_gpt_agy") or est_now == 0)
     now = 0.0 if idle else (mb if mb is not None else est_now)
     idx = now / q["budget"] if q["budget"] > 0 else None
     meter = measured_burn(p)
     source = "idle" if idle else "meter" if mb is not None else "estimate"
     sample = cur[p].get("as_of", cur["t"])
     if isinstance(sample, str): sample = iso(sample)
-    stale = NOW - (sample or cur["t"]) > 1800 or q["reset"] <= NOW
+    # Claude Code and Codex only emit quota readings during active sessions;
+    # when idle before reset, the last reading still holds.
+    stale = q["reset"] <= NOW or (NOW - (sample or cur["t"]) > 1800 and not (idle and p in ("claude_code", "codex")))
     cls, verdict, detail = "ok", "On track", "Reserve intact"
     if stale:
         cls, verdict, detail = "idle", "Unknown", "Reading out of date"
