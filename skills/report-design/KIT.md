@@ -19,9 +19,10 @@ State shapes (12 px svg.g): filled indigo circle = working, open circle = idle o
 The sidebar is 256 px and disappears at 820 px and under, so content is about 780 px wide in an 1100 px window and 358 px on a phone.
 
 # Parts made in design rounds
-Reach, shift and lim are installed. A workstream page is composed from `"blocks"` in its view file, with every number written as `{figure}` and filled by that page's collector:
+Reach, shift, lim, open and sort are installed. `/design` in the app shows each one in an approved report. A workstream page is composed from `"blocks"` in its view file, with every number written as `{figure}` and filled by that page's collector:
 - a block is `{title, note, parts: [...]}`, `{two: [block, block]}`, or `{"left": true}` for the app's own milestones;
-- part kinds: `text`, `big`, `share`, `lim`, `reach`, `shift`, `more`.
+- part kinds: `text`, `big`, `share`, `lim`, `reach`, `shift`, `open`, `sort`, `list` (open work in plain words), `more`;
+- `asks` in the view file puts an ask on the page and the Overview: `{text, detail, note, asOf}`; `counted` sets the time in the header.
 A new kind of part needs one method in the app's `blocks.py` and its CSS. The markup below is for prototypes, where `parts.css` supplies the look.
 
 `starter.html` loads these. Three fixes in that file are for the frame itself on phones: the header wraps, padding drops to 16 px, the change rows get a wider time column.
@@ -44,7 +45,7 @@ Three cases are enough: one stopped early, one stopped late, one that goes throu
 
 **Lim** (rates): `div.lim > span, span.tr(.past) > i, span.v(.past)`. Set `--at` on `.lim` to where the limit falls and give every row the same scale. Always print the counts beside the rate. Red only past the limit.
 
-**Open** (comparison pages): two results that share a baseline, with the comparison between them missing. Not installed yet.
+**Open** (comparison pages): two results that share a baseline, with the comparison between them missing. Digits here are printed study values, so the figure check skips them.
 ```html
 <div class="side" role="group" aria-label="…">
  <div class="hub"><span class="m">Both measured against</span><b>Baseline</b></div>

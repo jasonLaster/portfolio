@@ -46,6 +46,7 @@ Check quotas and Juice credits first. Send Juice only facts that are safe to sha
 - `./compare.py <round-dir>` builds the side-by-side page from `rec/scores.json` and stops if a private string got in. Publish it privately.
 - Check the merged page at both widths, both themes, and with every `<details>` open (`--open`).
 - Hand over: what to build, which figures have no source yet, what the owner must decide.
+- Once the owner approves and it is installed, freeze the page as an example: copy its view and figures to `portfolio/examples/<id>.json` and add it to the guide on `/design` (`report_guide` in `ui.py`). Frozen copies keep the lesson when the live page moves on.
 - Add the new part to `KIT.md` and the new shape to the table above.
 
 ## Lessons from grading
@@ -54,4 +55,5 @@ Check quotas and Juice credits first. Send Juice only facts that are safe to sha
 - A model reuses one texture for two meanings unless the brief defines the fills. Define them in the brief.
 - Before asking the owner to add something to a product, run the product on the worked example and read what it already prints. The addition may repeat it.
 - When an ask rests on script matches, read all of them, or a stated sample, and print how many held.
+- Check the page's status against the live workstream on install day; it can close or reopen while the design waits for approval.
 - Quote only words the product really returns. Do not write field values up as if they were its sentence.
