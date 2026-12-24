@@ -18,7 +18,12 @@ Tokens (light and dark handled for you): `--bg --raise --ink --ink2 --ink3 --lin
 State shapes (12 px svg.g): filled indigo circle = working, open circle = idle or not started, two bars = paused, tick = closed.
 The sidebar is 256 px and disappears at 820 px and under, so content is about 780 px wide in an 1100 px window and 358 px on a phone.
 
-# Parts made in design rounds (`parts.css`, not in the app yet)
+# Parts made in design rounds
+Reach, shift and lim are installed. A workstream page is composed from `"blocks"` in its view file, with every number written as `{figure}` and filled by that page's collector:
+- a block is `{title, note, parts: [...]}`, `{two: [block, block]}`, or `{"left": true}` for the app's own milestones;
+- part kinds: `text`, `big`, `share`, `lim`, `reach`, `shift`, `more`.
+A new kind of part needs one method in the app's `blocks.py` and its CSS. The markup below is for prototypes, where `parts.css` supplies the look.
+
 `starter.html` loads these. Three fixes in that file are for the frame itself on phones: the header wraps, padding drops to 16 px, the change rows get a wider time column.
 
 **Fills.** One meaning each, everywhere on a page: `.may` solid = may be relied on; `.not` hatched = present, may not be relied on; `.gap` outlined = missing; plain track = rejected. Indigo is only for what moves or needs watching.

@@ -19,6 +19,7 @@ One reader, under a minute, often on a phone. Every page shares a frame; each pa
 | Volume | How many are through? | One share bar with a key, spend under it |
 | Chain | How far can I trust the result, and where does it break? | **Reach**: three real cases on one line of steps, each cut where it stops, with the share that may be relied on above each step |
 | Limit | Are we inside the line? | Rates against a drawn limit |
+| Crossing (in trial) | What survives when a result is used somewhere new, and does the reader see it? | One real result split into the part that carries and the part that does not, up to the place the reader looks |
 
 Add a row when a page teaches a new shape.
 
@@ -51,3 +52,6 @@ Check quotas and Juice credits first. Send Juice only facts that are safe to sha
 - Put only the steps a case really passes through on its line. A step that belongs to a separate audit gets its own section; otherwise a line runs solid through a step marked broken.
 - Designers cut words when told to, then add them back with the next fact. Print the count in the feedback.
 - A model reuses one texture for two meanings unless the brief defines the fills. Define them in the brief.
+- Before asking the owner to add something to a product, run the product on the worked example and read what it already prints. The addition may repeat it.
+- When an ask rests on script matches, read all of them, or a stated sample, and print how many held.
+- Quote only words the product really returns. Do not write field values up as if they were its sentence.
