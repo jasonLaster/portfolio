@@ -16,12 +16,33 @@ const html = `<!doctype html><html lang="en"><meta charset="utf-8">
 body{margin:0;background:var(--bg);color:var(--ink);font:400 var(--t-body)/1.5 var(--font);font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased;overflow-wrap:anywhere}
 a{color:inherit;text-decoration:none}h1,h2,h3,h4,p,ul,ol{margin:0;padding:0}ul,ol{list-style:none}b,strong{font-weight:600}
 :focus-visible{outline:2px solid var(--live);outline-offset:2px;border-radius:3px}
-.topbar{position:sticky;top:0;z-index:6;background:var(--side);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:12px;padding:10px 20px;min-height:48px}
+.topbar{position:sticky;top:0;z-index:6;background:var(--side);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:10px;padding:10px 20px;min-height:48px}
 .brand{display:flex;align-items:center;gap:8px;font-weight:600;font-size:var(--t-body);color:var(--ink)}
 .brand svg{width:20px;height:20px;flex:none}
+#menu-btn{display:none;font:inherit;font-size:var(--t-small);color:var(--ink2);background:none;border:1px solid var(--line);padding:4px 10px;border-radius:var(--r);cursor:pointer;white-space:nowrap}
+#menu-btn:hover{background:var(--hover);color:var(--ink)}
 #notice{font-size:var(--t-meta);color:var(--ink3);margin-left:auto;text-align:right;white-space:nowrap}
 #lock{font:inherit;font-size:var(--t-small);color:var(--ink2);background:none;border:1px solid var(--line);padding:4px 10px;border-radius:var(--r);cursor:pointer;white-space:nowrap}
 #lock:hover{background:var(--hover);color:var(--ink)}
+nav.sb{position:fixed;inset:0 auto 0 0;width:256px;background:var(--side);border-right:1px solid var(--line);display:flex;flex-direction:column;padding:14px 10px;overflow-y:auto;z-index:12}
+nav.sb .brand{padding:2px 8px 14px;cursor:pointer}
+nav.sb .brand svg{width:22px;height:22px}
+nav.sb .nav a,nav.sb summary{display:flex;align-items:center;gap:8px;min-height:30px;padding:4px 8px;border-radius:var(--r);font-size:var(--t-small);color:var(--ink2);flex:none}
+nav.sb .nav a:hover,nav.sb summary:hover{background:var(--hover);color:var(--ink)}
+nav.sb .nav a[aria-current="page"]{background:var(--hover);color:var(--ink);font-weight:600}
+nav.sb .g{width:12px;height:12px;flex:none}
+nav.sb .t{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+nav.sb .n{color:var(--ink3);font-size:var(--t-min);width:16px;text-align:right;flex:none}
+nav.sb h6{margin:18px 8px 4px;font-size:var(--t-min);font-weight:500;color:var(--ink3)}
+nav.sb details{margin-top:8px}nav.sb summary{cursor:pointer;color:var(--ink3);list-style:none}nav.sb summary::-webkit-details-marker{display:none}
+nav.sb summary::before{content:"";width:5px;height:5px;border-right:1.5px solid;border-bottom:1.5px solid;transform:rotate(-45deg);flex:none;margin:0 4px 0 2px}
+nav.sb details[open]>summary::before{transform:rotate(45deg)}
+nav.sb summary .n{margin-left:auto}
+nav.sb .grow{flex:1;min-height:12px}
+nav.sb .foot{padding:10px 8px 0;line-height:1.8;font-size:var(--t-min);color:var(--ink3)}
+#sb-backdrop{display:none;position:fixed;inset:0;background:rgba(0,0,0,.35);z-index:11}
+@media(min-width:821px){.topbar,nav.tabs,.backbar{display:none!important}#reader{padding-left:256px}main.v2{max-width:none;margin:0}}
+@media(max-width:820px){#menu-btn{display:inline-flex;align-items:center;gap:5px}nav.sb{transform:translateX(-100%);transition:transform .18s ease}body.nav-open nav.sb{transform:translateX(0)}body.nav-open #sb-backdrop{display:block}}
 form{max-width:360px;margin:14vh auto;padding:0 20px}
 form h2{font-size:var(--t-lead);font-weight:600;margin-bottom:6px}
 form p{font-size:var(--t-small);color:var(--ink3);margin-bottom:16px}
@@ -33,7 +54,7 @@ nav.tabs{display:flex;gap:4px;padding:8px 20px;background:var(--side);border-bot
 nav.tabs button{font:inherit;font-size:var(--t-small);color:var(--ink2);background:none;border:0;padding:6px 12px;border-radius:var(--r);cursor:pointer}
 nav.tabs button:hover{background:var(--hover);color:var(--ink)}
 nav.tabs button[aria-current="page"]{background:var(--hover);color:var(--ink);font-weight:600}
-.backbar{display:flex;align-items:center;padding:8px 20px;border-bottom:1px solid var(--line);background:var(--bg)}
+.backbar{display:flex;align-items:center;justify-content:space-between;padding:8px 20px;border-bottom:1px solid var(--line);background:var(--bg)}
 .backbar button{font:inherit;font-size:var(--t-small);color:var(--live-ink);background:none;border:0;padding:2px 0;cursor:pointer}
 main.v2{max-width:1000px;margin:0 auto}
 main.v2 a:hover{color:var(--live-ink)}main.v2 a.act{color:var(--live-ink)}
@@ -174,9 +195,9 @@ main.v2 .head{padding:10px 16px}main.v2 .head .asof{margin-left:0;width:100%;tex
 main.v2 .page{padding:16px 16px 88px;gap:24px}main.v2 .hb>li{grid-template-columns:minmax(96px,136px) 1fr 44px;gap:4px 10px}
 main.v2 .dd{grid-template-columns:1fr;gap:16px}.backbar{padding:8px 16px}}
 </style>
-<header class="topbar"><span class="brand"><svg viewBox="-14.7 -14.7 29.3 29.3" aria-hidden="true"><polygon points="3.98,-2.30 3.98,2.30 0.00,4.60 -3.98,2.30 -3.98,-2.30 -0.00,-4.60" fill="currentColor" opacity=".95" stroke-linejoin="round"/><polygon points="13.05,-2.30 13.05,2.30 9.07,4.60 5.08,2.30 5.08,-2.30 9.07,-4.60" fill="currentColor" opacity=".62" stroke-linejoin="round"/><polygon points="8.52,5.55 8.52,10.15 4.53,12.45 0.55,10.15 0.55,5.55 4.53,3.25" fill="currentColor" opacity=".4" stroke-linejoin="round"/><polygon points="-0.55,5.55 -0.55,10.15 -4.53,12.45 -8.52,10.15 -8.52,5.55 -4.53,3.25" fill="currentColor" opacity=".24" stroke-linejoin="round"/><polygon points="-5.08,-2.30 -5.08,2.30 -9.07,4.60 -13.05,2.30 -13.05,-2.30 -9.07,-4.60" fill="none" stroke="currentColor" stroke-opacity=".3" stroke-width=".9" stroke-linejoin="round"/><polygon points="-0.55,-10.15 -0.55,-5.55 -4.53,-3.25 -8.52,-5.55 -8.52,-10.15 -4.53,-12.45" fill="none" stroke="currentColor" stroke-opacity=".3" stroke-width=".9" stroke-linejoin="round"/><polygon points="8.52,-10.15 8.52,-5.55 4.53,-3.25 0.55,-5.55 0.55,-10.15 4.53,-12.45" fill="none" stroke="currentColor" stroke-opacity=".3" stroke-width=".9" stroke-linejoin="round"/></svg>Portfolio</span><span id="notice" role="status">Loading…</span><button hidden id="lock" type="button">Lock</button></header>
+<header class="topbar"><button id="menu-btn" type="button" aria-label="Workstreams" aria-expanded="false">☰ Workstreams</button><span class="brand"><svg viewBox="-14.7 -14.7 29.3 29.3" aria-hidden="true"><polygon points="3.98,-2.30 3.98,2.30 0.00,4.60 -3.98,2.30 -3.98,-2.30 -0.00,-4.60" fill="currentColor" opacity=".95" stroke-linejoin="round"/><polygon points="13.05,-2.30 13.05,2.30 9.07,4.60 5.08,2.30 5.08,-2.30 9.07,-4.60" fill="currentColor" opacity=".62" stroke-linejoin="round"/><polygon points="8.52,5.55 8.52,10.15 4.53,12.45 0.55,10.15 0.55,5.55 4.53,3.25" fill="currentColor" opacity=".4" stroke-linejoin="round"/><polygon points="-0.55,5.55 -0.55,10.15 -4.53,12.45 -8.52,10.15 -8.52,5.55 -4.53,3.25" fill="currentColor" opacity=".24" stroke-linejoin="round"/><polygon points="-5.08,-2.30 -5.08,2.30 -9.07,4.60 -13.05,2.30 -13.05,-2.30 -9.07,-4.60" fill="none" stroke="currentColor" stroke-opacity=".3" stroke-width=".9" stroke-linejoin="round"/><polygon points="-0.55,-10.15 -0.55,-5.55 -4.53,-3.25 -8.52,-5.55 -8.52,-10.15 -4.53,-12.45" fill="none" stroke="currentColor" stroke-opacity=".3" stroke-width=".9" stroke-linejoin="round"/><polygon points="8.52,-10.15 8.52,-5.55 4.53,-3.25 0.55,-5.55 0.55,-10.15 4.53,-12.45" fill="none" stroke="currentColor" stroke-opacity=".3" stroke-width=".9" stroke-linejoin="round"/></svg>Portfolio</span><span id="notice" role="status">Loading…</span><button hidden id="lock" type="button">Lock</button></header>
 <form hidden><h2>Unlock Portfolio</h2><p>Read-only snapshot decrypted in this tab’s memory.</p><label>Owner key<input type="password" autocomplete="current-password" required></label><button type="submit">Unlock</button></form>
-<div id="reader" hidden><nav class="tabs" aria-label="Views"></nav><div class="backbar" hidden><button type="button" id="back">← Overview</button></div><main class="v2"></main></div><script src="/app.js"></script></html>`;
+<div id="reader" hidden><div id="sb-backdrop"></div><nav class="sb" aria-label="Portfolio navigation"></nav><nav class="tabs" aria-label="Views"></nav><div class="backbar" hidden><button type="button" id="back">← Overview</button><button type="button" id="ws-switch">Workstreams ▾</button></div><main class="v2"></main></div><script src="/app.js?v=2"></script></html>`;
 
 const js = String.raw`(() => {
   const $ = s => document.querySelector(s);
@@ -250,8 +271,8 @@ const js = String.raw`(() => {
             el.href = target;
             el.onclick = e => { e.preventDefault(); document.getElementById(target.slice(1))?.scrollIntoView({behavior:"smooth"}); };
           } else if (target) {
-            el.href = "#" + target;
-            el.onclick = e => { e.preventDefault(); navigate(target); };
+            el.href = routeToPath(target);
+            el.onclick = e => { if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return; e.preventDefault(); navigate(target); };
           }
           copy(n, el, false);
           to.append(el);
@@ -319,22 +340,158 @@ const js = String.raw`(() => {
     main.querySelectorAll("[data-tok]").forEach(e => { e.textContent = c.getPropertyValue(e.dataset.tok).trim(); });
   }
 
-  function routeFromHash() {
-    const h = location.hash.replace(/^#/, "");
-    return /^(portfolio|schedule|report|changelog|design|ws-[a-z0-9_-]+)\.html$/.test(h) ? h : "portfolio.html";
+  const sb = $("nav.sb"), menuBtn = $("#menu-btn");
+  function setNavOpen(open) {
+    document.body.classList.toggle("nav-open", open);
+    menuBtn.setAttribute("aria-expanded", open ? "true" : "false");
   }
-  route = routeFromHash();
+  menuBtn.onclick = () => setNavOpen(!document.body.classList.contains("nav-open"));
+  $("#ws-switch").onclick = () => setNavOpen(true);
+  $("#sb-backdrop").onclick = () => setNavOpen(false);
+  window.addEventListener("keydown", e => { if (e.key === "Escape") setNavOpen(false); });
 
-  function navigate(target) {
+  function routeToPath(target) {
+    if (target === "portfolio.html") return "/";
+    if (target === "design.html") return "/design";
+    return "/" + target;
+  }
+
+  function routeFromUrl() {
+    const p = location.pathname.replace(/^\/+/, "");
+    if (p === "design" || p === "design.html") return "design.html";
+    if (/^(portfolio|schedule|report|changelog|ws-[a-z0-9_-]+)\.html$/.test(p)) return p;
+    const h = location.hash.replace(/^#/, "");
+    if (h === "design" || h === "design.html") return "design.html";
+    return /^(portfolio|schedule|report|changelog|ws-[a-z0-9_-]+)\.html$/.test(h) ? h : "portfolio.html";
+  }
+  route = routeFromUrl();
+
+  function navigate(target, push = true) {
     route = target;
-    if (location.hash !== "#" + target) history.replaceState(null, "", target === "portfolio.html" ? location.pathname : "#" + target);
+    setNavOpen(false);
+    const nextPath = routeToPath(target);
+    if (push && (location.pathname !== nextPath || location.hash)) {
+      history.pushState({route: target}, "", nextPath);
+    }
     render();
     window.scrollTo(0, 0);
   }
-  window.addEventListener("hashchange", () => {
-    const next = routeFromHash();
+  window.addEventListener("popstate", () => {
+    const next = routeFromUrl();
     if (next !== route && state) { route = next; render(); window.scrollTo(0, 0); }
   });
+  window.addEventListener("hashchange", () => {
+    const next = routeFromUrl();
+    if (next !== route && state) { route = next; render(); window.scrollTo(0, 0); }
+  });
+
+  function extractStreams() {
+    const raw = state?.pages?.["portfolio.html"] || state?.files?.["portfolio.html"] || "";
+    const active = [], parked = [];
+    if (!raw) return {active, parked};
+    const doc = new DOMParser().parseFromString(raw, "text/html");
+    const parseList = (ul, dest) => {
+      if (!ul) return;
+      for (const li of ul.querySelectorAll(":scope > li")) {
+        const a = li.querySelector("a[href]");
+        const target = mapHref(a?.getAttribute("href") || "");
+        if (!target || !target.startsWith("ws-")) continue;
+        const n = li.querySelector(".n")?.textContent?.trim() || "";
+        const svg = li.querySelector("svg.g")?.outerHTML || "";
+        dest.push({route: target, name: a.textContent.trim(), n, svg});
+      }
+    };
+    for (const ul of doc.querySelectorAll("ul.ws")) {
+      if (ul.closest("details")) parseList(ul, parked);
+      else parseList(ul, active);
+    }
+    return {active, parked};
+  }
+
+  function renderSidebar() {
+    if (!sb || !state) return;
+    const wasOpen = sb.querySelector("details.ws-group")?.open || false;
+    sb.replaceChildren();
+    const brand = document.createElement("a");
+    brand.className = "brand";
+    brand.href = "/";
+    brand.onclick = e => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); navigate("portfolio.html"); };
+    const logo = $(".topbar .brand svg")?.cloneNode(true);
+    if (logo) brand.append(logo);
+    brand.append("Portfolio");
+    sb.append(brand);
+
+    const nav = document.createElement("div");
+    nav.className = "nav";
+    const labels = {
+      "portfolio.html": "Overview",
+      "schedule.html": "Schedule",
+      "report.html": "Quota & pace",
+      "changelog.html": "Changes",
+      "design.html": "Design",
+    };
+    for (const [r] of TABS) {
+      const a = document.createElement("a");
+      a.href = routeToPath(r);
+      a.textContent = labels[r] || r;
+      if (r === route) a.setAttribute("aria-current", "page");
+      a.onclick = e => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); navigate(r); };
+      nav.append(a);
+    }
+    sb.append(nav);
+
+    const {active, parked} = extractStreams();
+    const makeWsLink = w => {
+      const a = document.createElement("a");
+      a.href = routeToPath(w.route);
+      if (w.route === route) a.setAttribute("aria-current", "page");
+      a.onclick = e => { if (e.metaKey || e.ctrlKey) return; e.preventDefault(); navigate(w.route); };
+      if (w.svg) a.append(renderInert(w.svg));
+      const t = document.createElement("span");
+      t.className = "t";
+      t.textContent = w.name;
+      const n = document.createElement("span");
+      n.className = "n";
+      n.textContent = w.n;
+      a.append(t, n);
+      return a;
+    };
+
+    if (active.length || parked.length) {
+      const h = document.createElement("h6");
+      h.textContent = "Workstreams";
+      sb.append(h);
+      const list = document.createElement("div");
+      list.className = "nav";
+      for (const w of active) list.append(makeWsLink(w));
+      sb.append(list);
+      if (parked.length) {
+        const det = document.createElement("details");
+        det.className = "ws-group";
+        if (wasOpen || parked.some(w => w.route === route)) det.open = true;
+        const sum = document.createElement("summary");
+        sum.append("Not active");
+        const cnt = document.createElement("span");
+        cnt.className = "n";
+        cnt.textContent = String(parked.length);
+        sum.append(cnt);
+        det.append(sum);
+        const plist = document.createElement("div");
+        plist.className = "nav";
+        for (const w of parked) plist.append(makeWsLink(w));
+        det.append(plist);
+        sb.append(det);
+      }
+    }
+
+    const grow = document.createElement("div");
+    grow.className = "grow";
+    const foot = document.createElement("div");
+    foot.className = "foot";
+    foot.id = "sb-foot";
+    foot.textContent = notice.textContent;
+    sb.append(grow, foot);
+  }
 
   function render() {
     const open = new Set([...main.querySelectorAll("details[open]")].map(d => d.dataset.key || d.querySelector("summary")?.textContent || ""));
@@ -344,6 +501,7 @@ const js = String.raw`(() => {
     for (const b of $("nav.tabs").children) {
       b.setAttribute("aria-current", b.dataset.route === route ? "page" : "false");
     }
+    renderSidebar();
     const raw = state.pages?.[route] || state.files?.[route];
     if (raw) {
       main.append(renderInert(raw));
@@ -397,6 +555,7 @@ const js = String.raw`(() => {
       render();
       const age = Date.now()/1000 - state.view.ts;
       notice.textContent = (age > 180 ? "Stale · " : "Live · ") + date(state.view.ts);
+      const sf = $("#sb-foot"); if (sf) sf.textContent = notice.textContent;
       return true;
     } catch {
       if (state) {

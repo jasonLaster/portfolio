@@ -22,6 +22,17 @@ http.route({
   handler: httpActionGeneric(async () => reply(page.html, 200, "text/html")),
 });
 http.route({
+  pathPrefix: "/",
+  method: "GET",
+  handler: httpActionGeneric(async (_ctx, req) => {
+    const pathname = new URL(req.url).pathname;
+    if (/^\/(?:portfolio|schedule|report|changelog|design|ws-[a-z0-9_-]+)\.html$|^\/design$/.test(pathname)) {
+      return reply(page.html, 200, "text/html");
+    }
+    return reply("Not found", 404);
+  }),
+});
+http.route({
   path: "/app.js",
   method: "GET",
   handler: httpActionGeneric(async () => reply(page.js, 200, "application/javascript")),
