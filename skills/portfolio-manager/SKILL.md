@@ -76,6 +76,18 @@ Pace work to use available weekly quota down to each provider's reserve without 
 - **Your own summaries go stale too** (goals, facts, briefs in the portfolio files): update them when you log the change they describe.
 - **Stop rules over supervision:** give workstream managers explicit stop rules (e.g., error-rate thresholds on audited samples) so they halt, fix, and refine locally without waiting on you or the owner.
 
+## Closing a workstream
+
+Closing is not done until its threads and group are gone from the active sidebar. In the same turn that you mark it closed:
+
+1. Get any open result or handover, and check each worktree for uncommitted or unpushed work.
+2. Delete scheduled tasks bound to its threads (check for a pending action first) and drain queued messages.
+3. **Settle every thread** in its group, the manager included. Settled threads keep their group, so history and cost stay attributed; the group leaves the active list once nothing in it is open. Archive is not settle.
+4. Move any unrelated thread out of the group (`t3_thread_group` action `ungroup`) rather than settling it.
+5. Run the compliance check: a closed workstream with an unsettled thread is an `act` finding on every wake until fixed.
+
+Paused and snoozed workstreams are not closed; leave their threads.
+
 ## 6. Context budget
 
 - Give every long-lived manager, yourself included, a context budget (default 150,000 tokens) and check actual context size on each wake.
