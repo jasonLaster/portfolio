@@ -174,14 +174,14 @@ main.v2 .head{padding:10px 16px}main.v2 .head .asof{margin-left:0;width:100%;tex
 main.v2 .page{padding:16px 16px 88px;gap:24px}main.v2 .hb>li{grid-template-columns:minmax(96px,136px) 1fr 44px;gap:4px 10px}
 main.v2 .dd{grid-template-columns:1fr;gap:16px}.backbar{padding:8px 16px}}
 </style>
-<header class="topbar"><span class="brand"><svg viewBox="-14.7 -14.7 29.3 29.3" aria-hidden="true"><polygon points="3.98,-2.30 3.98,2.30 0.00,4.60 -3.98,2.30 -3.98,-2.30 -0.00,-4.60" fill="currentColor" opacity=".95" stroke-linejoin="round"/><polygon points="13.05,-2.30 13.05,2.30 9.07,4.60 5.08,2.30 5.08,-2.30 9.07,-4.60" fill="currentColor" opacity=".62" stroke-linejoin="round"/><polygon points="8.52,5.55 8.52,10.15 4.53,12.45 0.55,10.15 0.55,5.55 4.53,3.25" fill="currentColor" opacity=".4" stroke-linejoin="round"/><polygon points="-0.55,5.55 -0.55,10.15 -4.53,12.45 -8.52,10.15 -8.52,5.55 -4.53,3.25" fill="currentColor" opacity=".24" stroke-linejoin="round"/><polygon points="-5.08,-2.30 -5.08,2.30 -9.07,4.60 -13.05,2.30 -13.05,-2.30 -9.07,-4.60" fill="none" stroke="currentColor" stroke-opacity=".3" stroke-width=".9" stroke-linejoin="round"/><polygon points="-0.55,-10.15 -0.55,-5.55 -4.53,-3.25 -8.52,-5.55 -8.52,-10.15 -4.53,-12.45" fill="none" stroke="currentColor" stroke-opacity=".3" stroke-width=".9" stroke-linejoin="round"/><polygon points="8.52,-10.15 8.52,-5.55 4.53,-3.25 0.55,-5.55 0.55,-10.15 4.53,-12.45" fill="none" stroke="currentColor" stroke-opacity=".3" stroke-width=".9" stroke-linejoin="round"/></svg>Portfolio</span><span id="notice" role="status">Private · read only</span><button hidden id="lock" type="button">Lock</button></header>
-<form><h2>Unlock Portfolio</h2><p>Read-only snapshot decrypted in this tab’s memory.</p><label>Owner key<input type="password" autocomplete="current-password" required></label><button type="submit">Unlock</button></form>
+<header class="topbar"><span class="brand"><svg viewBox="-14.7 -14.7 29.3 29.3" aria-hidden="true"><polygon points="3.98,-2.30 3.98,2.30 0.00,4.60 -3.98,2.30 -3.98,-2.30 -0.00,-4.60" fill="currentColor" opacity=".95" stroke-linejoin="round"/><polygon points="13.05,-2.30 13.05,2.30 9.07,4.60 5.08,2.30 5.08,-2.30 9.07,-4.60" fill="currentColor" opacity=".62" stroke-linejoin="round"/><polygon points="8.52,5.55 8.52,10.15 4.53,12.45 0.55,10.15 0.55,5.55 4.53,3.25" fill="currentColor" opacity=".4" stroke-linejoin="round"/><polygon points="-0.55,5.55 -0.55,10.15 -4.53,12.45 -8.52,10.15 -8.52,5.55 -4.53,3.25" fill="currentColor" opacity=".24" stroke-linejoin="round"/><polygon points="-5.08,-2.30 -5.08,2.30 -9.07,4.60 -13.05,2.30 -13.05,-2.30 -9.07,-4.60" fill="none" stroke="currentColor" stroke-opacity=".3" stroke-width=".9" stroke-linejoin="round"/><polygon points="-0.55,-10.15 -0.55,-5.55 -4.53,-3.25 -8.52,-5.55 -8.52,-10.15 -4.53,-12.45" fill="none" stroke="currentColor" stroke-opacity=".3" stroke-width=".9" stroke-linejoin="round"/><polygon points="8.52,-10.15 8.52,-5.55 4.53,-3.25 0.55,-5.55 0.55,-10.15 4.53,-12.45" fill="none" stroke="currentColor" stroke-opacity=".3" stroke-width=".9" stroke-linejoin="round"/></svg>Portfolio</span><span id="notice" role="status">Loading…</span><button hidden id="lock" type="button">Lock</button></header>
+<form hidden><h2>Unlock Portfolio</h2><p>Read-only snapshot decrypted in this tab’s memory.</p><label>Owner key<input type="password" autocomplete="current-password" required></label><button type="submit">Unlock</button></form>
 <div id="reader" hidden><nav class="tabs" aria-label="Views"></nav><div class="backbar" hidden><button type="button" id="back">← Overview</button></div><main class="v2"></main></div><script src="/app.js"></script></html>`;
 
 const js = String.raw`(() => {
   const $ = s => document.querySelector(s);
   const main = $("main"), notice = $("#notice"), backbar = $(".backbar");
-  let state, version = "", key, token, busy = false, route = "portfolio.html", chgFilt = "all";
+  let state, version = "", key, token, busy = false, publicMode = false, route = "portfolio.html", chgFilt = "all";
   const encoder = new TextEncoder();
   const hash = s => crypto.subtle.digest("SHA-256", encoder.encode(s));
   const date = t => new Date(t * 1000).toLocaleString([], {month:"short",day:"numeric",hour:"numeric",minute:"2-digit"});
@@ -319,11 +319,22 @@ const js = String.raw`(() => {
     main.querySelectorAll("[data-tok]").forEach(e => { e.textContent = c.getPropertyValue(e.dataset.tok).trim(); });
   }
 
+  function routeFromHash() {
+    const h = location.hash.replace(/^#/, "");
+    return /^(portfolio|schedule|report|changelog|design|ws-[a-z0-9_-]+)\.html$/.test(h) ? h : "portfolio.html";
+  }
+  route = routeFromHash();
+
   function navigate(target) {
     route = target;
+    if (location.hash !== "#" + target) history.replaceState(null, "", target === "portfolio.html" ? location.pathname : "#" + target);
     render();
     window.scrollTo(0, 0);
   }
+  window.addEventListener("hashchange", () => {
+    const next = routeFromHash();
+    if (next !== route && state) { route = next; render(); window.scrollTo(0, 0); }
+  });
 
   function render() {
     const open = new Set([...main.querySelectorAll("details[open]")].map(d => d.dataset.key || d.querySelector("summary")?.textContent || ""));
@@ -362,7 +373,42 @@ const js = String.raw`(() => {
   $("#back").onclick = () => navigate("portfolio.html");
   try { matchMedia("(prefers-color-scheme:dark)").addEventListener("change", () => { if (state && route === "design.html") wireTokens(); }); } catch {}
 
+  async function refreshPublic() {
+    if (busy) return false;
+    busy = true;
+    try {
+      const res = await fetch("/public", {headers: version ? {"If-None-Match": version} : {}, cache: "no-store"});
+      if (res.status === 204) {
+        if (!state) return false;
+        const age = Date.now()/1000 - state.view.ts;
+        notice.textContent = (age > 180 ? "Stale · " : "Live · ") + date(state.view.ts);
+        return true;
+      }
+      if (!res.ok) return false;
+      const pub = await res.json();
+      if (!pub || !pub.pages) return false;
+      publicMode = true;
+      state = {pages: pub.pages, view: {ts: pub.ts}};
+      version = pub.version || "";
+      main.dataset.generation = version;
+      $("form").hidden = true;
+      $("#lock").hidden = true;
+      $("#reader").hidden = false;
+      render();
+      const age = Date.now()/1000 - state.view.ts;
+      notice.textContent = (age > 180 ? "Stale · " : "Live · ") + date(state.view.ts);
+      return true;
+    } catch {
+      if (state) {
+        notice.textContent = "Offline · " + date(state.view.ts);
+        return true;
+      }
+      return false;
+    } finally { busy = false; }
+  }
+
   async function refresh() {
+    if (publicMode) return refreshPublic();
     if (busy || !token) return;
     busy = true;
     try {
@@ -397,6 +443,13 @@ const js = String.raw`(() => {
     await refresh();
   };
   $("#lock").onclick = () => location.reload();
+  (async () => {
+    const ok = await refreshPublic();
+    if (!ok) {
+      $("form").hidden = false;
+      notice.textContent = "Private · read only";
+    }
+  })();
   setInterval(() => { if (!document.hidden) refresh(); },30000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 })();`;

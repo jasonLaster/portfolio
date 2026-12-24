@@ -1,6 +1,6 @@
 """Encrypted single-publisher bridge. Run once per minute on the collector Mac."""
 import base64, gzip, hashlib, hmac, json, os, re, secrets, sqlite3, sys, time
-import urllib.request
+import urllib.error, urllib.request
 from contextlib import closing
 import gate
 import action_log
@@ -15,6 +15,30 @@ GOV = Path(os.getenv("PORTFOLIO_REPORTS", ROOT)).expanduser()
 
 def sha(value):
     return hashlib.sha256(value.encode()).hexdigest()
+
+
+def public_pages(pages):
+    """Sanitize rendered v2 pages for optional public read-only publication."""
+    rules = []
+    redact_file = HOME / "public-redact.json"
+    if redact_file.exists():
+        try:
+            rules = json.loads(redact_file.read_text())
+        except Exception:
+            rules = []
+    out = {}
+    for name, body in pages.items():
+        clean = re.sub(
+            r"""<a\b[^>]*href=['"]?(?:t3code://|/refresh|[^'">\s]*\?full=1)[^>]*>.*?</a>""",
+            "",
+            body,
+            flags=re.S | re.I,
+        )
+        clean = re.sub(r"/Users/[^/\s\"'<>]+/", "~/", clean)
+        for pat, rep in rules:
+            clean = re.sub(pat, rep, clean)
+        out[name] = clean
+    return out
 
 
 def init(url):
@@ -418,8 +442,33 @@ def publish(backup, db=None, credential=None, adopt=None, action=None):
     if old["version"] != version:
         raise RuntimeError("Concurrent publication")
     size = verify(old, version, raw)
+    pub_version = prior.get("publicVersion", "")
+    if (HOME / "public").exists() or os.getenv("PORTFOLIO_PUBLIC") == "1":
+        pub_pages = public_pages(state["pages"])
+        pub_base = json.dumps({"ts": state["view"]["ts"], "pages": pub_pages}, separators=(",", ":"), allow_nan=False)
+        next_pub = sha(pub_base)
+        if next_pub != pub_version:
+            pub_payload = json.dumps(
+                {"version": next_pub, "ts": state["view"]["ts"], "pages": pub_pages},
+                separators=(",", ":"),
+                allow_nan=False,
+            )
+            pub_req = urllib.request.Request(
+                (HOME / "site").read_text() + "/public",
+                json.dumps({"version": next_pub, "data": pub_payload}).encode(),
+                {"Authorization": "Bearer " + (HOME / "writer").read_text(), "Content-Type": "application/json"},
+            )
+            try:
+                with urllib.request.urlopen(pub_req, timeout=25) as resp:
+                    if resp.status == 204:
+                        pub_version = next_pub
+            except urllib.error.HTTPError as err:
+                if err.code != 404:
+                    raise
     receipt = dict(version=version, verified=int(time.time()), bytes=size, site=url,
                    counts=counts, streams=len(state["view"]["workstreams"]), verifiedBlocks=checked)
+    if pub_version:
+        receipt["publicVersion"] = pub_version
     if binding:
         receipt.update(epoch=binding["epoch"],sequence=binding["sequence"])
     tmp = HOME / f"{os.getpid()}.tmp"

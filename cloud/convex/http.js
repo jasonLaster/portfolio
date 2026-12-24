@@ -26,6 +26,44 @@ http.route({
   method: "GET",
   handler: httpActionGeneric(async () => reply(page.js, 200, "application/javascript")),
 });
+http.route({
+  path: "/public",
+  method: "GET",
+  handler: httpActionGeneric(async (ctx, req) => {
+    const known = req.headers.get("If-None-Match") || "";
+    const result = await ctx.runQuery(internal.store.readPublic, { known });
+    if (!result) return reply(null, 204);
+    return new Response(result.data, {
+      status: 200,
+      headers: {
+        ...headers,
+        "Cache-Control": "public, max-age=15",
+        ETag: result.version,
+        "Content-Type": "application/json; charset=utf-8",
+      },
+    });
+  }),
+});
+http.route({
+  path: "/public",
+  method: "POST",
+  handler: httpActionGeneric(async (ctx, req) => {
+    const expected = process.env.WRITER_HASH;
+    const auth = req.headers.get("Authorization") || "";
+    if (!expected || !/^Bearer [a-f0-9]{64}$/.test(auth)) return reply("Unauthorized", 401);
+    if ((await sha(auth.slice(7))) !== expected) return reply("Unauthorized", 401);
+    const { data, version } = await req.json();
+    if (
+      typeof data !== "string" ||
+      !data ||
+      data.length > 900000 ||
+      !/^[a-f0-9]{64}$/.test(version)
+    )
+      return reply("Invalid", 400);
+    await ctx.runMutation(internal.store.replacePublic, { version, data });
+    return reply(null, 204);
+  }),
+});
 
 async function sha(value) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));

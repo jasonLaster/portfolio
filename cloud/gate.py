@@ -35,7 +35,7 @@ def membership(state, optional):
             mid = m["id"]
             if (not isinstance(mid, str) or not mid.strip() or (ws,mid) in expected or
                 not isinstance(m["name"], str) or not m["name"].strip() or
-                m["status"] not in ("done","todo","blocked","in-progress","paused")):
+                m["status"] not in ("done","todo","blocked","in-progress","in_progress","paused")):
                 raise ValueError("Invalid milestone")
             expected[ws,mid] = dict(ws=ws, id=mid, name=m["name"], status=m["status"],
                 est_hours=m.get("estHoursLeft"), basis=m.get("basis"), updated=report["updated"])

@@ -135,3 +135,22 @@ export const archive = internalMutationGeneric({
     return true;
   },
 });
+
+export const readPublic = internalQueryGeneric({
+  args: { known: v.string() },
+  handler: async (ctx, { known }) => {
+    const head = await ctx.db.query("publicHead").unique();
+    if (!head || head.version === known) return null;
+    return { version: head.version, data: head.data };
+  },
+});
+
+export const replacePublic = internalMutationGeneric({
+  args: { version: v.string(), data: v.string() },
+  handler: async (ctx, { version, data }) => {
+    const head = await ctx.db.query("publicHead").unique();
+    if (head) await ctx.db.patch(head._id, { version, data });
+    else await ctx.db.insert("publicHead", { version, data });
+    return true;
+  },
+});
