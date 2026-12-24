@@ -153,6 +153,26 @@ class Pages(unittest.TestCase):
         self.assertIn("5.18% from papers, held", page)
         self.assertIn("5.18%", errors["note"])
 
+    def test_open_sort_and_list_parts(self):
+        import blocks
+        parts = [{"open": {"label": "Two trials", "hub": ["Both against", "Base"], "left": ["0.84", "A"], "gap": ["Never compared", "x"], "right": ["0.79", "B"],
+                           "rows": [{"name": "Today", "left": "Good", "right": "Good"}, {"name": "With a yes", "left": "Good", "middle": "Say it", "right": "Good"}]}},
+                 {"sort": [["First", "a", "go", "because {a}"], ["Later", "b", "", "why"]]}, {"list": [["Close {a} gaps", "soon"]]}]
+        view = [{"title": "All {b}", "parts": parts}]
+        page = blocks.render(view, {"a": {"value": 0}, "b": {"value": 40}}, ui.fill)
+        self.assertNotIn("Not shown", page)
+        self.assertEqual((page.count('class="hush"'), page.count('class="say"')), (1, 1))
+        self.assertIn("width:0.00%", page)   # zero draws nothing
+        self.assertIn("All 40", page)
+        self.assertEqual(list(blocks.keys(view)), ["a", "b"])
+        checked = [text for _, text, digits in blocks.texts(view) if digits]
+        self.assertTrue(any("because" in x for x in checked) and not any("0.84" in x for x in checked))
+
+    def test_ask_with_consequence(self):
+        page = ui.ask_list([{"text": "Show it?", "detail": "Changes <2 aids", "note": "Not estimated", "ws": "x", "name": "X", "asof": ""}], with_source=False)
+        self.assertIn('class="stack"', page)
+        self.assertIn("&lt;2 aids", page)
+
     def test_missing_figures_drop_the_block(self):
         self.assertEqual(ui.chart_data({"errors": {}}, {}), (None, None, None, None))
 

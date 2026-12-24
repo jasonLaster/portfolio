@@ -187,6 +187,41 @@ main.v2 .stop::before{left:5px;right:auto;top:4px;bottom:-4px;width:2px;height:a
 main.v2 .stop::after{top:4px}main.v2 .stop.cut::after{top:3px;left:-1px}
 }
 main.v2 .gap-t{margin-top:10px;max-width:74ch}main.v2 section>.more+*{margin-top:10px}
+/* open: two results share a comparator; the third side is open */
+main.v2 .ask-list li.stack{display:block}main.v2 .stack>span{display:block;margin-top:3px;max-width:78ch}
+main.v2 .side{--mid:minmax(0,1.35fr);display:grid;grid-template-columns:minmax(0,1fr) var(--mid) minmax(0,1fr);max-width:720px;margin:14px auto 6px;text-align:center;align-items:center}
+main.v2 .side .hub{grid-column:1/-1}main.v2 .side .hub .m{display:block}main.v2 .side .hub b{display:block;font-size:var(--t-lead);letter-spacing:-.02em}
+main.v2 .side svg.fork{grid-column:1/-1;display:block;width:100%;height:44px;color:var(--ink)}
+main.v2 .side .node{align-self:start}main.v2 .side .node b{display:block;max-width:16ch;margin:0 auto}
+main.v2 .side .node strong{display:block;font-size:30px;line-height:1.15;letter-spacing:-.035em;font-weight:600}
+main.v2 .side .open{color:var(--live-ink);font-weight:600;font-size:var(--t-lead);letter-spacing:-.02em;line-height:1.25;align-self:start;margin:17px -14px 0;padding:9px 14px 0;border-top:2px dashed var(--live)}
+main.v2 .side .open .m{display:block;font-weight:400;letter-spacing:0;color:var(--ink2)}
+main.v2 .side .rowname{grid-column:1/-1;text-align:left;border-top:1px solid var(--line);margin-top:16px;padding-top:9px;font-size:var(--t-small);color:var(--ink2)}
+main.v2 .side .v{font-weight:600;padding-top:4px;align-self:start}
+main.v2 .side .hush{color:var(--ink3);padding-top:4px}
+main.v2 .side .say{color:var(--live-ink);font-weight:600;padding:4px 10px 0;line-height:1.35}
+main.v2 .side+.key-note{margin-top:18px}
+main.v2 .sort{display:grid;grid-template-columns:86px 40px minmax(0,1fr) minmax(0,1.5fr);gap:9px 12px;align-items:center;margin-top:12px;font-size:var(--t-small)}
+main.v2 .sort b{text-align:right}main.v2 .sort .x{color:var(--ink2)}main.v2 .sort span.go{color:var(--live-ink);font-weight:600}
+main.v2 .sort .tr i{display:block;height:12px;background:linear-gradient(135deg,var(--ink3) 0 12%,transparent 12% 50%,var(--ink3) 50% 62%,transparent 62%) 0 0/6px 6px}
+main.v2 .sort .tr i.go{background-image:linear-gradient(135deg,var(--live) 0 12%,transparent 12% 50%,var(--live) 50% 62%,transparent 62%)}
+@media(max-width:820px){
+main.v2 .side{--mid:minmax(0,1fr)}main.v2 .side .open{font-size:15px;margin:15px -4px 0;padding:7px 4px 0}main.v2 .side .open .m{font-size:12px}main.v2 .side .node strong{font-size:26px}main.v2 .side .node b{font-size:13px;line-height:1.35}main.v2 .side .say{font-size:13px;padding-inline:4px}main.v2 .side svg.fork{height:34px}
+main.v2 .sort{grid-template-columns:80px 30px minmax(0,1fr);gap:5px 8px}main.v2 .sort .x{grid-column:1/-1;margin-bottom:8px}}
+main.v2 .more>summary::before{content:"";width:5px;height:5px;border-right:1.5px solid;border-bottom:1.5px solid;transform:rotate(-45deg);margin:0 5px 0 2px;flex:none}
+main.v2 .more[open]>summary::before{transform:rotate(45deg)}
+main.v2 .anat>li{display:grid;grid-template-columns:18px minmax(0,1fr) minmax(0,1.15fr);gap:4px 14px;padding:12px 0;border-bottom:1px solid var(--line)}
+main.v2 .anat .n{color:var(--ink3);font-size:var(--t-meta);padding-top:2px}
+main.v2 .anat .yes{color:var(--ink);border-left:2px solid var(--ink);padding-left:10px}main.v2 .anat .no{color:var(--ink3);padding-left:12px;margin-top:4px}
+main.v2 .exa{padding-top:4px;scroll-margin-top:64px}main.v2 .exa+.exa{margin-top:28px}main.v2 .exa>h3{font-size:15px}
+main.v2 section[id]{scroll-margin-top:64px}
+main.v2 .ex{--bg:var(--raise);background:var(--raise);border:1px solid var(--line);border-radius:var(--r);padding:18px 20px;margin:10px 0 4px;min-width:0}
+main.v2 .ex>section,main.v2 .ex>.two{margin-top:22px}
+main.v2 .lang{display:grid;gap:32px}main.v2 .lang>*{min-width:0}main.v2 .more>.lang{margin:16px 0 0}
+main.v2 .plot{max-width:560px}
+@media(max-width:820px){main.v2 .anat>li{grid-template-columns:18px minmax(0,1fr)}main.v2 .anat>li>.s{grid-column:2;margin-top:4px}main.v2 .ex{padding:14px}}
+@media(max-width:520px){main.v2 .plot svg text{font-size:16px}}
+main.v2 .ex>:first-child{margin-top:0}
 @media(max-width:760px){.topbar{padding:8px 14px}#notice{font-size:var(--t-min)}
 nav.tabs{position:fixed;inset:auto 0 0;z-index:8;display:grid;grid-template-columns:repeat(5,1fr);gap:0;padding:0 0 env(safe-area-inset-bottom);border-top:1px solid var(--line);border-bottom:0}
 nav.tabs button{min-height:52px;padding:6px 2px;border-radius:0;font-size:var(--t-meta);color:var(--ink3)}
@@ -197,7 +232,7 @@ main.v2 .dd{grid-template-columns:1fr;gap:16px}.backbar{padding:8px 16px}}
 </style>
 <header class="topbar"><button id="menu-btn" type="button" aria-label="Workstreams" aria-expanded="false">☰ Workstreams</button><span class="brand"><svg viewBox="-14.7 -14.7 29.3 29.3" aria-hidden="true"><polygon points="3.98,-2.30 3.98,2.30 0.00,4.60 -3.98,2.30 -3.98,-2.30 -0.00,-4.60" fill="currentColor" opacity=".95" stroke-linejoin="round"/><polygon points="13.05,-2.30 13.05,2.30 9.07,4.60 5.08,2.30 5.08,-2.30 9.07,-4.60" fill="currentColor" opacity=".62" stroke-linejoin="round"/><polygon points="8.52,5.55 8.52,10.15 4.53,12.45 0.55,10.15 0.55,5.55 4.53,3.25" fill="currentColor" opacity=".4" stroke-linejoin="round"/><polygon points="-0.55,5.55 -0.55,10.15 -4.53,12.45 -8.52,10.15 -8.52,5.55 -4.53,3.25" fill="currentColor" opacity=".24" stroke-linejoin="round"/><polygon points="-5.08,-2.30 -5.08,2.30 -9.07,4.60 -13.05,2.30 -13.05,-2.30 -9.07,-4.60" fill="none" stroke="currentColor" stroke-opacity=".3" stroke-width=".9" stroke-linejoin="round"/><polygon points="-0.55,-10.15 -0.55,-5.55 -4.53,-3.25 -8.52,-5.55 -8.52,-10.15 -4.53,-12.45" fill="none" stroke="currentColor" stroke-opacity=".3" stroke-width=".9" stroke-linejoin="round"/><polygon points="8.52,-10.15 8.52,-5.55 4.53,-3.25 0.55,-5.55 0.55,-10.15 4.53,-12.45" fill="none" stroke="currentColor" stroke-opacity=".3" stroke-width=".9" stroke-linejoin="round"/></svg>Portfolio</span><span id="notice" role="status">Loading…</span><button hidden id="lock" type="button">Lock</button></header>
 <form hidden><h2>Unlock Portfolio</h2><p>Read-only snapshot decrypted in this tab’s memory.</p><label>Owner key<input type="password" autocomplete="current-password" required></label><button type="submit">Unlock</button></form>
-<div id="reader" hidden><div id="sb-backdrop"></div><nav class="sb" aria-label="Portfolio navigation"></nav><nav class="tabs" aria-label="Views"></nav><div class="backbar" hidden><button type="button" id="back">← Overview</button><button type="button" id="ws-switch">Workstreams ▾</button></div><main class="v2"></main></div><script src="/app.js?v=2"></script></html>`;
+<div id="reader" hidden><div id="sb-backdrop"></div><nav class="sb" aria-label="Portfolio navigation"></nav><nav class="tabs" aria-label="Views"></nav><div class="backbar" hidden><button type="button" id="back">← Overview</button><button type="button" id="ws-switch">Workstreams ▾</button></div><main class="v2"></main></div><script src="/app.js?v=3"></script></html>`;
 
 const js = String.raw`(() => {
   const $ = s => document.querySelector(s);
@@ -216,7 +251,7 @@ const js = String.raw`(() => {
   const HTML_OK = new Set(["header","h1","h2","h3","h4","p","div","section","span","b","strong","em","i","u","s","time","small","br","ul","ol","li","details","summary","table","thead","tbody","tfoot","tr","th","td","button","a"]);
   const SVG_OK = new Set(["svg","circle","path","line","polygon","text","tspan","title"]);
   const ATTR_OK = new Set(["class","id","role","aria-label","aria-pressed","aria-hidden","title","colspan","open","hidden","data-v","data-f","data-tok","data-key"]);
-  const SVG_ATTR = new Set(["class","role","aria-label","aria-hidden","viewbox","preserveaspectratio","width","height","cx","cy","r","d","x","y","x1","x2","y1","y2","points","fill","stroke","stroke-width","stroke-dasharray","stroke-opacity","stroke-linejoin","text-anchor","opacity"]);
+  const SVG_ATTR = new Set(["class","role","aria-label","aria-hidden","viewbox","preserveaspectratio","vector-effect","width","height","cx","cy","r","d","x","y","x1","x2","y1","y2","points","fill","stroke","stroke-width","stroke-dasharray","stroke-opacity","stroke-linejoin","text-anchor","opacity"]);
   const SVG_NS = "http://www.w3.org/2000/svg";
 
   function safeStyle(raw) {

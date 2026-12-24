@@ -1,6 +1,6 @@
 """Report blocks a workstream can compose in views/<id>.json under "blocks". Pure: data in, HTML out.
 A block is {title, note, parts: [...]} or {two: [block, block]}. Every number is written as {figure}.
-Part kinds: text, big, share, lim, reach, shift, more. See DESIGN.md and the report-design skill."""
+Part kinds: text, big, share, lim, reach, shift, open, sort, list, more. See DESIGN.md and the report-design skill."""
 import html
 import re
 
@@ -101,20 +101,56 @@ class Page:
                 f'<span class="k">{E(s.get("before", "Before"))}</span><div class="row">{bar1}</div><span></span>{picture or "<span></span>"}'
                 f'<span class="k">{E(s.get("after", "Now"))}</span><div class="row">{bar2}</div><span></span><div class="lab b">{low}</div></div>')
 
+    def open(self, p):
+        """Two results that share a baseline, with the comparison between them missing. The rows reuse the same three columns."""
+        o = p["open"]
+        node = lambda n: f'<div class="node"><strong>{self.say(n[0])}</strong><b>{self.say(n[1])}</b></div>'
+        fork = ('<svg class="fork" viewBox="0 0 100 44" preserveAspectRatio="none" aria-hidden="true"><path d="M50 4L15 40M50 4L85 40" fill="none" '
+                'stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>')
+        rows = ""
+        for row in o["rows"]:
+            middle = f'<div class="say">{self.say(row["middle"])}</div>' if row.get("middle") else '<div class="hush">nothing</div>'
+            rows += (f'<div class="rowname">{self.say(row["name"])}</div><div class="v">{self.say(row["left"])}</div>{middle}'
+                     f'<div class="v">{self.say(row["right"])}</div>')
+        key = f'<p class="s key-note">{self.say(o["key"])}</p>' if o.get("key") else ""
+        return (f'<div class="side" role="group" aria-label="{self.plain(o["label"])}">'
+                f'<div class="hub"><span class="m">{self.say(o["hub"][0])}</span><b>{self.say(o["hub"][1])}</b></div>{fork}'
+                f'{node(o["left"])}<div class="open">{self.say(o["gap"][0])}<span class="m">{self.say(o["gap"][1])}</span></div>{node(o["right"])}{rows}</div>{key}')
+
+    def sort(self, p):
+        """Where each group should go: [[name, figure, "go" or "", reason], ...]. One scale; indigo marks the proposed group."""
+        rows = [(name, self.get(k), go, why) for name, k, go, why in p["sort"]]
+        top = max(n for _, n, _, _ in rows) or 1
+        body = "".join(f'<span class="{E(go)}">{E(name)}</span><b>{n:,}</b><span class="tr"><i class="{E(go)}" style="width:{100 * n / top:.2f}%"></i></span>'
+                       f'<span class="x">{self.say(why)}</span>' for name, n, go, why in rows)
+        return f'<div class="sort">{body}</div>'
+
+    def list(self, p):
+        """Open work in plain words: [[text, note], ...]."""
+        shape = '<svg class="g" viewBox="0 0 12 12" aria-hidden="true"><circle cx="6" cy="6" r="4" fill="none" stroke="var(--ink3)" stroke-width="1.5"/></svg>'
+        return '<ul class="rows ms">' + "".join(f'<li>{shape}<span>{self.say(t)}</span><span class="m">{self.say(note)}</span></li>' for t, note in p["list"]) + "</ul>"
+
     def more(self, p):
-        rows = "".join(f"<li>{self.say(row)}</li>" for row in p["rows"])
-        return f'<details class="more" data-key="{E(p["more"])}"><summary>{E(p["more"])}</summary><ul class="risks s">{rows}</ul></details>'
+        if len(p["rows"]) == 1:
+            body = f'<p class="s">{self.say(p["rows"][0])}</p>'
+        else:
+            body = f'<ul class="risks s">{"".join(f"<li>{self.say(row)}</li>" for row in p["rows"])}</ul>'
+        return f'<details class="more" data-key="{E(p["more"])}"><summary>{E(p["more"])}</summary>{body}</details>'
 
     # ------------------------------------------------------------ blocks
+
+    def parts(self, many):
+        kinds = ("shift", "reach", "open", "sort", "list", "lim", "share", "big", "more", "text")
+        return "".join(getattr(self, next(k for k in kinds if k in p))(p) for p in many)
 
     def block(self, b):
         if b.get("left"):
             return self.left  # the app's own milestones section, placed where the page wants it
         if "two" in b:
             return f'<div class="two">{"".join(self.block(x) for x in b["two"])}</div>'
-        parts = "".join(getattr(self, next(k for k in ("shift", "reach", "lim", "share", "big", "more", "text") if k in p))(p) for p in b["parts"])
+        parts = self.parts(b["parts"])
         note = f' <span class="m">{self.say(b["note"])}</span>' if b.get("note") else ""
-        return f'<section><h2>{E(b["title"])}{note}</h2>{parts}</section>'
+        return f'<section><h2>{self.plain(b["title"])}{note}</h2>{parts}</section>'
 
 def render(blocks, figures, fill, left=""):
     """One broken block must not hide the others, and must not vanish quietly."""
@@ -135,6 +171,7 @@ def texts(blocks):
             yield from texts(b["two"])
             continue
         where = "block " + b.get("title", "")
+        yield where, b.get("title", ""), True
         yield where, b.get("note") or "", True
         for p in b["parts"]:
             for key in ("text", "note"):
@@ -142,6 +179,16 @@ def texts(blocks):
                     yield where, p[key], True
             for row in p.get("rows", []):
                 yield where, row, False
+            for _, _, _, why in p.get("sort", []):
+                yield where, why, True
+            for row in p.get("list", []):
+                yield where, " ".join(row), True
+            if "open" in p:  # one printed example, like a case story
+                o = p["open"]
+                for row in [o["hub"], o["left"], o["gap"], o["right"], [o["label"], o.get("key") or ""]]:
+                    yield where, " ".join(row), False
+                for row in o["rows"]:
+                    yield where, " ".join(str(v) for v in row.values()), False
             if "reach" in p:
                 for s in p["reach"]["steps"]:
                     yield where, s["text"], True
@@ -160,6 +207,8 @@ def keys(blocks):
                 yield k
             for row in p.get("lim", []):
                 yield from row[1:]
+            for row in p.get("sort", []):
+                yield row[1]
             for row in (p.get("shift") or {}).get("groups", []):
                 yield from row[1:]
             for s in (p.get("reach") or {}).get("steps", []):

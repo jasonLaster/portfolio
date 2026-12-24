@@ -147,6 +147,9 @@ def asks(gov, streams):
         for source in (ex or w["settings"].get("exec") or {},):
             for text in source.get("needsYou") or []:
                 found.append({"text": str(text).strip(), "ws": w["id"], "name": w["name"], "asof": source.get("asOf", "")})
+        for a in view(w["id"]).get("asks") or []:   # an ask written for the page, with its consequence
+            say = lambda key: fill(a.get(key) or "", facts(w["id"]))
+            found.append({"text": say("text"), "detail": say("detail"), "note": say("note"), "ws": w["id"], "name": w["name"], "asof": a.get("asOf", "")})
     # The portfolio manager repeats other streams' asks: let the owning stream claim them first.
     found.sort(key=lambda a: (a["ws"] == "ops", -len(a["text"])))
     merged = []
@@ -164,6 +167,10 @@ def ask_list(items, with_source=True):
     count = f' <span class="count">{len(items)}</span>' if items else ""
     body = []
     for a in items:
+        if a.get("detail"):
+            link = f'<a href="{href(a["ws"])}">{E(a["name"])}</a>, as of {E(stamp(a["asof"]))}. ' if with_source else ""
+            body.append(f'<li class="stack"><b>{E(a["text"])}</b><span class="s">{E(a["detail"])}</span><span class="m">{link}{E(a.get("note", ""))}</span></li>')
+            continue
         parts = re.split(r"(?<=[a-z0-9)])\. (?=[A-Z])", a["text"], 1)
         match = re.match(r"(.*?)\s*\((.*)\)\.?\s*$", parts[0])
         if len(parts) == 2:
@@ -520,6 +527,65 @@ DESIGN_PREFS = (
      "Not: pills, gauges, donuts, gradients, shadows or emoji icons."),
 )
 
+# What goes into a good report. Frozen examples can be placed under $PORTFOLIO_DATA/examples/<ws>.json.
+
+REPORT_PARTS = (
+    ("The finding", "One sentence, at most 40 words. Say what a progress bar would hide, not how busy the work was.",
+     "The reader shows 80 option pairs without saying they were never compared directly.", "Finished. 7 of 7 milestones done."),
+    ("What needs you", "Only what you alone can decide. Say what changes with a yes, who proposed it and what nobody has checked.",
+     "Show the 80 comparison notes in the reader? Ranking does not change. Cost and time not estimated.", "Please review the notes."),
+    ("One real case, drawn", "One picture that belongs to this work alone. Start with a case you can follow, then the totals.",
+     "Two options against the same baseline, with the missing direct comparison left open.", "A gauge, a donut, or a row of number tiles."),
+    ("The numbers behind it", "Each with its whole, its limit and its time.",
+     "33 of 100 rows wrong, limit 2%.", "33% error rate."),
+    ("What is left", "Open work in plain words. If the finish date is not known, say so.",
+     "Close 3 reopened gaps.", "TASK-4 in progress, 10 unsized."),
+    ("What changed", "The last three outcomes, one verb each. Older ones fold away.",
+     "8:34 AM, Shipped: 189 more notes went live.", "Worker restarted; no change."),
+    ("Risks", "Who checked it, and what is still unknown.",
+     "No human reviewer has read the newest batch. One model both wrote and checked them.", "Quality risk: medium."),
+    ("Under a toggle", "How it was counted, source quotes, finished work, and where each figure comes from.",
+     "How these were counted", "A method paragraph above the finding."),
+)
+
+REPORT_SHAPES = (
+    ("How many are through?", "One bar for the whole, with a key"),
+    ("Are we inside the limit?", "Rates on one scale, with the limit drawn"),
+    ("How far can I trust it, and where does it break?", "Three real cases on one line of steps, cut where they stop"),
+    ("These two look rankable. Are they?", "A shared baseline, two results, and the missing side left open"),
+)
+
+REPORT_CAUGHT = (
+    ("Show all 750 notes", "Show 80", "Run the product before you ask to change it. Most other cases were already covered."),
+    ("86 pairs matched by a script", "80, after reading all 86", "A script match is a lead. Read them all, or say how many you read."),
+    ("0.79 beats 0.84", "0.79 is not proven better", "Claim no more than the evidence supports."),
+    ("A full bar for “22 of 22 drafts written”", "The share that can be relied on", "Solid means one thing on a page: you may rely on it."),
+    ("A thin sliver for no progress", "Nothing drawn", "Zero looks like zero."),
+)
+
+REPORT_CHECKS = (
+    "You can say the finding, the ask and what is left after one minute.",
+    "The page shows at most 450 words before anything is opened.",
+    "Every number comes from a script, or is marked as typed, with its time and source. Recount last: live work moves while you design.",
+    "Unknowns are written out: not measured, not estimated, not checked.",
+    "It says who checked: a script, an AI model or a person.",
+    "At 390 px nothing scrolls sideways, and no text is under 11 px. Light, dark and every toggle opened.",
+    "Use consistent local times. No milestone codes, commit ids or thread names.",
+)
+
+def report_guide():
+    parts = "".join(f'<li><span class="n">{i}</span><div><b>{E(t)}</b><p class="s">{E(rule)}</p></div>'
+                    f'<div class="s"><p class="yes">{E(good)}</p><p class="no"><b>Not:</b> {E(bad)}</p></div></li>'
+                    for i, (t, rule, good, bad) in enumerate(REPORT_PARTS, 1))
+    shapes = "".join(f"<tr><td>{E(q)}</td><td>{E(draw)}</td></tr>" for q, draw in REPORT_SHAPES)
+    caught = "".join(f"<tr><td>{E(a)}</td><td><b>{E(b)}</b></td><td>{E(c)}</td></tr>" for a, b, c in REPORT_CAUGHT)
+    checks = "".join(f"<li>{E(c)}</li>" for c in REPORT_CHECKS)
+    return (f'<section id="parts-of"><h2>What goes in, in this order</h2><ol class="anat">{parts}</ol></section>'
+            f'<section id="shape"><h2>Pick the picture from the question</h2><div class="wrap"><table><tr><th>The question</th><th>Draw</th></tr>{shapes}</table></div>'
+            f'<p class="s gap-t">If none fits, design a new one and add it here. If a sentence answers faster, write the sentence.</p></section>'
+            f'<section id="caught"><h2>What review caught</h2><div class="wrap"><table><tr><th>First draft</th><th>After review</th><th>Rule</th></tr>{caught}</table></div></section>'
+            f'<section id="ready"><h2>Before it ships</h2><ul class="risks s">{checks}</ul></section>')
+
 def design_page(gov, rows, logo, mtime):
     streams = workstreams(gov, rows)
     live_asks = asks(gov, streams)
@@ -584,6 +650,12 @@ def design_page(gov, rows, logo, mtime):
     )
 
     body = (
+        '<div><p class="lead"><b>A good report tells you what was found, what needs you and what is left, in under a minute.</b></p>'
+        '<p class="toc" style="margin-top:12px"><a href="#parts-of">What goes in</a><a href="#shape">Pick the picture</a>'
+        '<a href="#caught">What review caught</a><a href="#ready">Before it ships</a><a href="#language">Design language</a></p></div>'
+        f'{report_guide()}'
+        '<section id="language"><h2>Design language</h2><p class="s gap-t">How every page looks and speaks: preferences and reasons, brand, colour, type, state shapes, charts and words.</p>'
+        '<details class="more" data-key="language"><summary>Open the design language</summary><div class="lang">'
         f'<div><p class="lead">Portfolio is a <b>calm instrument for one busy person</b>. It should answer in ten seconds, admit what it does not know, and never make you hunt for the thing only you can do.</p>'
         f'<p class="toc" style="margin-top:12px">{toc}</p></div>'
         f'<section id="prefs"><h2>Preferences, and why <span class="m">ten, in order of weight</span></h2>{prefs}</section>'
@@ -623,7 +695,7 @@ def design_page(gov, rows, logo, mtime):
         f'<li>Draw at real pixels, so chart text never shrinks on a phone.</li>'
         f'<li>An empty bar is not always work left. Say so when some blanks are expected.</li></ul></section>'
         f'<section id="words"><h2>Words</h2><div class="wrap"><table><tr><th>Write</th><th>Not</th></tr>'
-        f'<tr><td>Reading 618 more trials</td><td>TS-READ in progress, batch 60f1c894 accepted</td></tr>'
+        f'<tr><td>Reading 618 more items</td><td>TASK-4 in progress, batch 60f1c894 accepted</td></tr>'
         f'<tr><td>Finish date not known</td><td>~3.4 h left (+10 unsized)</td></tr>'
         f'<tr><td>You raised the provider’s limit</td><td>Limit raised; owner; PM order</td></tr>'
         f'<tr><td>7 of 306 wrong, over the 2% limit</td><td>2.29% P1</td></tr>'
@@ -649,7 +721,7 @@ def design_page(gov, rows, logo, mtime):
         f'<li><b>Placeholder bars</b> in the Schedule.</li>'
         f'<li><b>Paragraphs explaining the colours.</b> If a table needs one, the table is wrong.</li>'
         f'<li><b>Emoji icons</b> per workstream. Two workstreams had the same one.</li>'
-        f'<li><b>Routine “no change” ticks</b> in the Changelog.</li></ul></section>'
+        f'<li><b>Routine “no change” ticks</b> in the Changelog.</li></ul></section></div></details></section>'
     )
     return head("Design", '<span class="m nw">Version 1</span>', 'values read live from this page · ' + refresh_chip(mtime)) + f'<div class="page">{body}</div>'
 

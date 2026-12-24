@@ -110,7 +110,8 @@ def view_texts(view):
                         ("field date", [(view.get("fields") or {}).get("when")]),
                         ("health label", [(view.get("health") or {}).get("label")]), ("subhead", [view.get("sub")]),
                         ("handed-on item", [a.get("text") for a in view.get("after") or []]),
-                        ("change", [c.get("text") for c in view.get("changes") or []])):
+                        ("change", [c.get("text") for c in view.get("changes") or []]),
+                        ("ask", [a.get(k) for a in view.get("asks") or [] for k in ("text", "detail", "note")])):
         for text in many:
             if text:
                 yield where, text

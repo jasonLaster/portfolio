@@ -440,10 +440,10 @@ def file_version(path):
 def page_version(path):
     name = os.path.basename(path) or "portfolio.html"
     data = pathlib.Path(DB).parent
-    sources = [data / "views", data / "milestones", data / "facts"]
+    sources = [data / "views", data / "milestones", data / "facts", data / "examples"]
     parts = [sorted(pending_batches()), file_version(os.path.join(GOV, name)), file_version(DB), file_version(DB + "-wal"),
              [file_version(str(f)) for folder in sources for f in sorted(folder.glob("*.json"))],
-             [file_version(os.path.join(CODE, f)) for f in ("ui.py", "frame.css", "report.css")]]
+             [file_version(os.path.join(CODE, f)) for f in ("ui.py", "blocks.py", "frame.css", "report.css")]]
     return hashlib.sha256(str(parts).encode()).hexdigest()[:20]
 
 def inputs():
