@@ -25,6 +25,8 @@ Own and maintain your milestone file (`milestones/<workstream-id>.json`):
 - Add a two-or-three sentence `summary` of where the work stands now; it replaces the portfolio manager's draft on the page.
 - **The owner reads the executive summary first.** Keep `exec` current: `{"asOf", "now", "left": [], "needsYou": []}`, in plain words (milestones are collapsed on the page and rarely read).
 - **Close finished work.** When the finish line is met and no thread is open, tell the portfolio manager so the workstream is marked closed, not left idle.
+- **Closeout retrospective (only at close).** Live workstreams have no retrospective until they close. When closing a workstream, its manager writes `retrospectives/<workstream-id>.json` in the portfolio data directory (from recorded sources only — marking unrecorded items as "Not recorded", and stating plainly if closed or paused unfinished) and freezes `briefs/<workstream-id>.json` (`status: "frozen"`, `frozenAt`).
+- **Closeout retrospective (only at close).** Live workstreams have no retrospective until they close. When closing a workstream, its manager writes `retrospectives/<workstream-id>.json` in the portfolio data directory (from recorded sources only — marking unrecorded items as "Not recorded", and stating plainly if closed or paused unfinished) and freezes `briefs/<workstream-id>.json` (`status: "frozen"`, `frozenAt`).
 - **Put numbers on goals.** Keep `stats` current in the milestone file: `{"G1": "x of y (z%), date"}`. Measured figures only; otherwise write "not measured".
 - **Log your changelog.** For each landed, blocked or changed-plan event: `python3 -I ~/.onco-modal/pace-governor/log.py --by manager --kind other --ws <workstream-id> --summary "..." --reason "..."`.
 - Always populate `risks`, `decisions`, and `links` (commits, docs, audit reports)—even when the answer is "none".
@@ -81,6 +83,7 @@ When a stop rule trips:
   - When you have a worker's result, **settle** its thread (`t3_thread_organize` action `settle`), then archive if you want it out of the list. Archive alone does not settle, and T3's settled-worktree cleanup skips it: the checkout stays until the age limit.
   - T3 never removes a worktree made with `git worktree add`. Whoever made one removes it (`git worktree remove`, no `--force`) once its commits are pushed. Keep it if it has uncommitted or untracked files, or ignored data or receipts you still need.
   - Remove temporary artifacts so disk usage stays bounded.
+  - Before removing a worktree that has uncommitted or unpushed work, back it up to a **private** remote: check the remote's visibility first (never push such work to a public repo), leave secret files out, scan for secrets, and test that the backup restores.
 
 ### Memory
 - The machine's RAM is shared by every workstream. Put it in each worker brief: run typecheck, directory tests and long scripts off the machine (or capped, e.g. `VITEST_MAX_WORKERS=2`), and stop any dev server, preview or watcher you started before reporting done.

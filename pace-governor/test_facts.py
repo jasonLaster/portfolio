@@ -253,13 +253,13 @@ class Pages(unittest.TestCase):
 
     def test_v2_closed_four_tabs_and_public_strip(self):
         brief_data = {
-            "workstream": "closedws", "maintainer": "Closed manager", "writtenAt": "21 Dec 2026",
+            "workstream": "translation", "maintainer": "Closed manager", "writtenAt": "21 Dec 2026",
             "status": "frozen", "frozenAt": "24 Dec, 10:52 AM PT",
             "problem": ["Secret brief problem"], "goals": [{"id": "G1", "text": "G1", "measure": "M1"}],
             "amendments": [{"at": "24 Dec", "title": "Closed", "detail": "Done"}],
         }
         retro_data = {
-            "workstream": "closedws", "closedAt": "2026-12-24 10:52 AM PT", "stateLabel": "Closed · finished",
+            "workstream": "translation", "closedAt": "2026-12-24 10:52 AM PT", "stateLabel": "Closed · finished",
             "lead": "**Finished everything.**", "sub": "Scope note.",
             "followUp": {"text": "Moved ask to", "linkText": "OnCo app", "href": "/ws-explorer.html"},
             "beforeAfter": [{"metric": "Notes", "before": "10", "after": "100", "note": "All done"}],
@@ -268,8 +268,8 @@ class Pages(unittest.TestCase):
             "whatDidntWork": ["**Gap:** something"], "decisionsWhy": ["**Why:** reason"],
             "whatWasLeft": [{"title": "Follow-up", "detail": "moved", "meta": "OnCo app →", "href": "/ws-explorer.html"}],
         }
-        gov = self._setup_ws("closedws", closed=True, brief_data=brief_data, retro_data=retro_data)
-        html = ui.report(gov, {}, "closedws", 1700000000, "env1")
+        gov = self._setup_ws("translation", closed=True, brief_data=brief_data, retro_data=retro_data)
+        html = ui.report(gov, {}, "translation", 1700000000, "env1")
         for tid in ("retrospective", "overview", "brief", "work"):
             self.assertIn(f'id="tab-{tid}"', html)
             self.assertIn(f'id="panel-{tid}"', html)
@@ -277,7 +277,7 @@ class Pages(unittest.TestCase):
         self.assertIn("/ws-explorer.html", html)
         mod = self._load_cloud_sync()
         if mod:
-            pub = mod.public_pages({"ws-closedws.html": html})["ws-closedws.html"]
+            pub = mod.public_pages({"ws-translation.html": html})["ws-translation.html"]
             self.assertIn('id="tab-retrospective"', pub)
             self.assertIn('id="tab-overview"', pub)
             self.assertNotIn('id="tab-brief"', pub)
@@ -288,6 +288,64 @@ class Pages(unittest.TestCase):
             self.assertNotIn('data-jump-tab="work"', pub)
             self.assertNotIn("t3code://", pub)
             self.assertNotIn("/Users/alice/", pub)
+
+    def test_public_pages_retro_allowlist_strips_non_translation(self):
+        mod = self._load_cloud_sync()
+        if not mod:
+            self.skipTest("cloud sync module not present")
+        pages = {}
+        for ws_id in ("translation", "schema", "schema3backfill", "schema4", "evals", "ingestion"):
+            brief_data = {
+                "workstream": ws_id, "maintainer": f"{ws_id} manager", "writtenAt": "21 Dec 2026",
+                "status": "frozen", "frozenAt": "23 Dec, 3:19 PM PT",
+                "problem": [f"Private brief {ws_id}"], "goals": [{"id": "G1", "text": "G1", "measure": "M1"}],
+            }
+            retro_data = {
+                "workstream": ws_id, "closedAt": "2026-12-23 3:19 PM PT",
+                "status": "paused" if ws_id == "evals" else "finished",
+                "lead": f"**Private retro {ws_id}.**",
+                "costTime": [{"label": "Spend", "value": "Not recorded", "sub": "No ledger"}],
+                "whatShipped": [{"ref": "R1", "title": f"Shipped {ws_id}", "detail": "done"}],
+            }
+            gov = self._setup_ws(ws_id, closed=True, brief_data=brief_data, retro_data=retro_data)
+            pages[f"ws-{ws_id}.html"] = ui.report(gov, {}, ws_id, 1700000000, "env1")
+        pub = mod.public_pages(pages)
+        # translation keeps Retrospective + Overview
+        self.assertIn('data-panel="retrospective"', pub["ws-translation.html"])
+        self.assertIn("Private retro translation.", pub["ws-translation.html"])
+        self.assertIn('id="tab-retrospective"', pub["ws-translation.html"])
+        self.assertNotIn('data-panel="brief"', pub["ws-translation.html"])
+        self.assertNotIn('data-panel="work"', pub["ws-translation.html"])
+        # All 5 other closed workstreams strip Retrospective, Brief, Work, and unhide Overview
+        for ws_id in ("schema", "schema3backfill", "schema4", "evals", "ingestion"):
+            body = pub[f"ws-{ws_id}.html"]
+            self.assertNotIn('data-panel="retrospective"', body)
+            self.assertNotIn('data-panel="brief"', body)
+            self.assertNotIn('data-panel="work"', body)
+            self.assertNotIn('id="tab-retrospective"', body)
+            self.assertNotIn('class="ws-tabs"', body)
+            self.assertNotIn(f"Private retro {ws_id}.", body)
+            self.assertNotIn(f"Private brief {ws_id}", body)
+            self.assertNotIn("t3code://", body)
+            self.assertNotIn("/Users/", body)
+            self.assertIn('id="panel-overview"', body)
+            self.assertNotIn('data-panel="overview" hidden', body)
+
+    def test_v2_closed_unfinished_paused_honesty(self):
+        retro_data = {
+            "workstream": "pausedws", "closedAt": "2026-12-23 3:06 PM PT",
+            "status": "paused", "closedReason": "closed · by owner",
+            "lead": "**Paused and closed by owner without finishing.**",
+            "whatWasLeft": [{"title": "Keep floors green", "detail": "never checked", "meta": "unfinished"}],
+        }
+        gov = self._setup_ws("pausedws", closed=True, retro_data=retro_data)
+        html = ui.report(gov, {}, "pausedws", 1700000000, "env1")
+        self.assertIn("Closed by owner · paused (not finished)", html)
+        self.assertNotIn("Closed · finished", html)
+        self.assertIn("unfinished when closed", html)
+        self.assertNotIn("not part of the closed finish line", html)
+        self.assertIn("Unfinished (1)", html)
+        self.assertNotIn("Optional (1)", html)
 
     def test_asks_only_view_renders_without_collector(self):
         gov = self._setup_ws("askonly", view_data={"asks": [{"text": "Approve?", "detail": "Changes 80 items.", "note": "Not approved yet.", "asOf": "2026-12-24 11:25 AM PT"}]})

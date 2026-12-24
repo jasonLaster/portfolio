@@ -41,6 +41,9 @@ def _strip_div_blocks(text, open_pat):
     return "".join(out)
 
 
+PUBLIC_RETRO_ALLOWLIST = {"translation"}
+
+
 def public_pages(pages):
     """Sanitize rendered v2 pages for optional public read-only publication."""
     rules = []
@@ -52,10 +55,14 @@ def public_pages(pages):
             rules = []
     out = {}
     for name, body in pages.items():
-        # Strip private Brief and Work tab panels, their tab buttons, and jump-to-Work links.
-        clean = _strip_div_blocks(body, r"""<div\b[^>]*data-panel=['"]?(?:brief|work)['"]?[^>]*>""")
+        m_ws = re.fullmatch(r"ws-([a-z0-9_-]+)\.html", name)
+        ws_id = m_ws.group(1) if m_ws else None
+        keep_retro = ws_id in PUBLIC_RETRO_ALLOWLIST
+        strip_panels = "brief|work" if keep_retro else "retrospective|brief|work"
+        # Strip private tab panels, their tab buttons, and jump-to-Work links.
+        clean = _strip_div_blocks(body, rf"""<div\b[^>]*data-panel=['"]?(?:{strip_panels})['"]?[^>]*>""")
         clean = re.sub(
-            r"""<button\b[^>]*data-tab=['"]?(?:brief|work)['"]?[^>]*>.*?</button>""",
+            rf"""<button\b[^>]*data-tab=['"]?(?:{strip_panels})['"]?[^>]*>.*?</button>""",
             "",
             clean,
             flags=re.S | re.I,
@@ -66,6 +73,14 @@ def public_pages(pages):
             clean,
             flags=re.S | re.I,
         )
+        if not keep_retro:
+            # Overview was hidden behind the stripped Retrospective landing tab; unhide it.
+            clean = re.sub(
+                r"""(<div\b[^>]*data-panel=['"]?overview['"]?[^>]*)\s+hidden\b([^>]*>)""",
+                r"\1\2",
+                clean,
+                flags=re.S | re.I,
+            )
         # If fewer than 2 tabs remain (e.g. Overview only), drop the tab bar entirely.
         def _clean_tabbar(m):
             nav = m.group(0)

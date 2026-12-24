@@ -1146,10 +1146,27 @@ def brief_panel(b, hidden=True):
     return f'<div class="page tab-panel" id="panel-brief" role="tabpanel" aria-labelledby="tab-brief" data-panel="brief"{hid}>{"".join(parts)}</div>'
 
 
+def _is_unfinished_close(r=None, ws_settings=None):
+    if r:
+        st = (r.get("status") or "").lower()
+        cr = (r.get("closedReason") or "").lower()
+        sl = (r.get("stateLabel") or "").lower()
+        if st in ("paused", "unfinished", "closed_unfinished") or "by owner" in cr or "paused" in cr or "not finished" in sl:
+            return True
+    if ws_settings:
+        cr = (ws_settings.get("closedReason") or "").lower()
+        if ws_settings.get("paused") or "by owner" in cr:
+            return True
+    return False
+
+
 def retrospective_panel(r, act, total_ms, hidden=False):
     closed_str = stamp(r.get("closedAt", ""))
+    unfinished = _is_unfinished_close(r)
+    default_state = "Closed by owner · paused (not finished)" if unfinished else "Closed · finished"
+    state_label = r.get("stateLabel") or default_state
     parts = [
-        f'<div class="frozen-bar"><span><b>{E(r.get("stateLabel", "Closed · finished"))}</b> {E(closed_str)}</span>'
+        f'<div class="frozen-bar"><span><b>{E(state_label)}</b> {E(closed_str)}</span>'
         f'<span>{E(r.get("frozenNote", "Retrospective frozen at close"))}</span></div>'
     ]
     sub = f'<p class="s">{E(r["sub"])}</p>' if r.get("sub") else ""
@@ -1202,23 +1219,26 @@ def retrospective_panel(r, act, total_ms, hidden=False):
         if n_commits:
             jump_bits.append(f"{n_commits} commits")
         jump = f'<button type="button" class="jump-link" data-jump-tab="work">Inspect all {", ".join(jump_bits)} →</button>'
-        parts.append(f'<section><h2>What was left <span class="m">not part of the closed finish line</span></h2><ul class="rows ms">{"".join(rows)}</ul>{jump}</section>')
+        left_note = r.get("whatWasLeftNote") or ("unfinished when closed" if unfinished else "not part of the closed finish line")
+        parts.append(f'<section><h2>What was left <span class="m">{E(left_note)}</span></h2><ul class="rows ms">{"".join(rows)}</ul>{jump}</section>')
     hid = " hidden" if hidden else ""
     return f'<div class="page tab-panel" id="panel-retrospective" role="tabpanel" aria-labelledby="tab-retrospective" data-panel="retrospective"{hid}>{"".join(parts)}</div>'
 
 
-def work_panel(gov, w, m, data, figures, found, act, hidden=True):
+def work_panel(gov, w, m, data, figures, found, act, hidden=True, r_data=None):
     items = w["items"]
     done = [x for x in items if x.get("status") == "done"]
     open_ms = [x for x in items if x.get("status") != "done"]
     is_closed = w["state"] == "closed"
+    unfinished = is_closed and _is_unfinished_close(r_data, w["settings"])
     n_open_t, n_settled_t = len(act["open"]), len(act["settled"])
     total_commits = sum(d["count"] for d in act["commit_days"])
 
     # Stat strip (3 columns)
-    ms_sub = f"{len(open_ms)} optional left out of finish line" if is_closed else (
-        f"{len(open_ms)} open" + (f" · ~{sum(x['estHoursLeft'] for x in open_ms if x.get('estHoursLeft') is not None):g} h est. left"
-                                  if open_ms and all(x.get("estHoursLeft") is not None for x in open_ms) else ""))
+    ms_sub = (f"{len(open_ms)} unfinished when closed" if unfinished else f"{len(open_ms)} optional left out of finish line") if (is_closed and open_ms) else (
+        "" if is_closed else (
+            f"{len(open_ms)} open" + (f" · ~{sum(x['estHoursLeft'] for x in open_ms if x.get('estHoursLeft') is not None):g} h est. left"
+                                      if open_ms and all(x.get("estHoursLeft") is not None for x in open_ms) else "")))
     stat1 = f'<div><span class="st-k">Milestones</span><span class="st-v">{len(done)} of {len(items)} done</span><span class="st-s">{E(ms_sub or "All done")}</span></div>'
     spent_val = (figures.get("cost.spent") or figures.get("spend.spent") or {}).get("value")
     cap_val = (figures.get("cost.cap") or figures.get("spend.cap") or {}).get("value")
@@ -1242,14 +1262,14 @@ def work_panel(gov, w, m, data, figures, found, act, hidden=True):
 
     # Milestones list with filters
     labels = {k: fill(v, figures) for k, v in (data.get("names") or {}).items()}
-    open_label = f"Optional ({len(open_ms)})" if is_closed else f"Open ({len(open_ms)})"
+    open_label = f"Unfinished ({len(open_ms)})" if unfinished else (f"Optional ({len(open_ms)})" if is_closed else f"Open ({len(open_ms)})")
     ms_rows = []
     for x in items:
         st = x.get("status") or "todo"
         norm_st = "done" if st == "done" else ("in_progress" if st in ("in-progress", "in_progress") else "todo")
         g_state = "closed" if norm_st == "done" else ("working" if norm_st == "in_progress" else "idle")
         est = x.get("estHoursLeft")
-        est_s = "–" if norm_st == "done" else (f"{est:g} h" if est is not None else ("opt." if is_closed else "–"))
+        est_s = "–" if norm_st == "done" else (f"{est:g} h" if est is not None else ("opt." if (is_closed and not unfinished) else "–"))
         title = labels.get(x.get("id")) or x.get("name", x.get("id", ""))
         basis = x.get("basis") or ""
         basis_html = f'<span class="mb">{E(basis)}</span>' if basis else ""
@@ -1338,8 +1358,11 @@ def report(gov, rows, ws, mtime, env):
     trials, spend, errors, fields = chart_data(data, figures)
     found = problems(ws)
     names = {s["id"]: s["name"] for s in streams}
-    state_label = r_data.get("stateLabel", SAY[w["state"]]) if r_data else SAY[w["state"]]
-    status = f'<span class="st">{glyph(w["state"])}{E(state_label)}</span>'
+    unfinished_close = w["state"] == "closed" and _is_unfinished_close(r_data, w["settings"])
+    default_state = "Closed by owner · paused (not finished)" if unfinished_close else SAY[w["state"]]
+    state_label = (r_data.get("stateLabel") if r_data else None) or default_state
+    badge_glyph = glyph("paused") if unfinished_close else glyph(w["state"])
+    status = f'<span class="st">{badge_glyph}{E(state_label)}</span>'
     if w["health"].get("label"):
         proposed = ' <span class="m">proposed</span>' if w["health"].get("proposed") else ""
         review = ' <span class="m">needs review</span>' if w["health"].get("review") else ""
@@ -1452,7 +1475,7 @@ def report(gov, rows, ws, mtime, env):
 
     work_chip = f'{w["done"]}/{w["total"]}' + (f' · {n_threads} threads' if n_threads else '')
     tab_defs.append(("work", "Work", work_chip))
-    panels.append(work_panel(gov, w, m, data, figures, found, act, hidden=True))
+    panels.append(work_panel(gov, w, m, data, figures, found, act, hidden=True, r_data=r_data))
 
     tab_btns = []
     for i, (tid, label, chip) in enumerate(tab_defs):
