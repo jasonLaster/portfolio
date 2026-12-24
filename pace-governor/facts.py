@@ -16,6 +16,7 @@ import time
 
 GOV = os.path.dirname(os.path.realpath(__file__))
 sys.path.insert(0, GOV)
+import blocks
 import ui
 sys.path.pop(0)
 
@@ -107,7 +108,9 @@ def view_texts(view):
             yield where, text
     for where, many in (("milestone name", (view.get("names") or {}).values()), ("risk", view.get("risks") or []),
                         ("field date", [(view.get("fields") or {}).get("when")]),
-                        ("health label", [(view.get("health") or {}).get("label")])):
+                        ("health label", [(view.get("health") or {}).get("label")]), ("subhead", [view.get("sub")]),
+                        ("handed-on item", [a.get("text") for a in view.get("after") or []]),
+                        ("change", [c.get("text") for c in view.get("changes") or []])):
         for text in many:
             if text:
                 yield where, text
@@ -159,6 +162,16 @@ def check_stream(ws):
         typed = TYPED.findall(EXEMPT.sub(" ", text))
         if typed:
             add("warn", f"The {where} text has typed numbers ({', '.join(typed[:4])}); use a figure name")
+    for where, text, digits in blocks.texts(view.get("blocks") or []):
+        for name in re.findall(r"\{([\w.]+)\}", text):
+            if name not in facts:
+                add("fail", f"The {where} text asks for '{name}', which no collector provides")
+        typed = TYPED.findall(EXEMPT.sub(" ", text)) if digits else []
+        if typed:
+            add("warn", f"The {where} text has typed numbers ({', '.join(typed[:4])}); use a figure name")
+    for name in blocks.keys(view.get("blocks") or []):
+        if name not in facts:
+            add("fail", f"A picture asks for '{name}', which no collector provides")
     for key, pattern in data.get("mentions") or []:
         fact = facts.get(key)
         for where, text in report_texts(report):
@@ -169,7 +182,7 @@ def check_stream(ws):
     if value("trials.queued") is not None and value("trials.queued") < 0:
         add("fail", "More trials are reported live than the export would release")
     if value("spend.spent") is not None:
-        if value("spend.auditInFiles") > value("spend.spent"):
+        if (value("spend.auditInFiles") or 0) > value("spend.spent"):
             add("fail", "Audit costs in the files already exceed the reported total spend")
         if value("spend.spent") > value("spend.cap"):
             add("fail", "Spend is over the cap")

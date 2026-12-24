@@ -3,7 +3,7 @@ import json, os, tempfile, unittest
 
 TMP = tempfile.mkdtemp()
 os.environ["PORTFOLIO_DATA"] = TMP
-import facts, ui
+import blocks, facts, ui
 
 WS = "demo"
 
@@ -26,6 +26,30 @@ class Checks(unittest.TestCase):
 
     def test_clean(self):
         self.assertEqual(self.found(), "")
+
+    def compose(self, part):
+        self.view["blocks"] = [{"title": "Demo", "parts": [part]}]
+        return self.found()
+
+    def test_block_checks(self):
+        self.assertEqual(self.compose({"share": [["may", "n.total", "good"]]}), "")
+        self.assertIn("picture asks for 'n.gone'", self.compose({"share": [["may", "n.gone", "good"]]}))
+        self.assertIn("typed numbers (12)", self.compose({"text": "12 good"}))
+        self.assertIn("asks for 'n.gone'", self.compose({"text": "{n.gone} good"}))
+
+    def test_blocks_draw_honestly(self):
+        fig = lambda **k: {a.replace("_", "."): {"value": v} for a, v in k.items()}
+        draw = lambda part, figures: blocks.render([{"title": "Demo", "parts": [part]}], figures, ui.fill)
+        zero = draw({"share": [["may", "a", "good"], ["not", "b", "bad"]]}, fig(a=0, b=9))
+        self.assertNotIn('<i class="may"', zero)            # zero draws nothing
+        self.assertIn("0 good", zero)
+        self.assertIn("Not shown", draw({"share": [["may", "gone", "good"]]}, {}))
+        groups = {"shift": {"groups": [["Up", "a", "b"], ["Down", "c", "d"]]}}
+        self.assertIn("ribbon", "ribbon" if "<path" in draw(groups, fig(a=1, b=4, c=9, d=6)) else "none")
+        self.assertIn("Not shown", draw(groups, fig(a=1, b=4, c=9, d=9)))   # totals must match
+        lim = draw({"limit": 2, "lim": [["A", "r", "b", "n"], ["B", "s", "b", "n"]]}, fig(r=1.0, s=5.0, b=1, n=20))
+        self.assertEqual(lim.count('class="tr past"'), 1)
+        self.assertNotIn("<script", draw({"text": "<script>{a}"}, fig(a=1)))
 
     def test_stale_figure(self):
         self.figure["observedAt"] = "2026-01-01T00:00:00-08:00"

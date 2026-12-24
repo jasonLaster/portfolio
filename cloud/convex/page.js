@@ -113,6 +113,59 @@ main.v2 .ws>li{grid-template-columns:18px 14px 1fr 124px}main.v2 .ws .l{grid-col
 main.v2 .chg>li,main.v2 .chg.nows>li{grid-template-columns:62px 1fr}main.v2 .chg .v,main.v2 .chg .x,main.v2 .chg .w{grid-column:2;justify-self:start;text-align:left}
 main.v2 .ask-list li{grid-template-columns:1fr}main.v2 .ask-list .m{grid-row:3}
 main.v2 .q>li{grid-template-columns:1fr auto}main.v2 .q .tr{grid-column:1/3;grid-row:2}}
+/* Report blocks (blocks.py): share, reach, shift and limit pictures. */
+main.v2 .bar .may,main.v2 .sw.may{background:var(--ink)}
+main.v2 .bar .not,main.v2 .sw.not{background:linear-gradient(135deg,var(--ink3) 0 12%,transparent 12% 50%,var(--ink3) 50% 62%,transparent 62%) 0 0/6px 6px;box-shadow:inset 0 0 0 1px var(--ink3)}
+main.v2 .bar .gap,main.v2 .sw.gap{background:none;box-shadow:inset 0 0 0 1px var(--ink3)}
+main.v2 .bar .track,main.v2 .sw.track{background:var(--track)}
+main.v2 .ask-list li.shift{display:block;padding:12px 16px 14px}
+main.v2 .shift .s{display:block;max-width:74ch;margin-top:2px}
+main.v2 .shift .m.by{display:block;margin-top:10px}
+main.v2 .sh{display:grid;grid-template-columns:72px 1fr;column-gap:12px;margin-top:12px}
+main.v2 .sh>.k{font-size:var(--t-small);color:var(--ink2);align-self:center}
+main.v2 .sh .row{display:flex;height:22px}
+main.v2 .sh .row i{display:block;box-sizing:border-box;border-right:1.5px solid var(--raise)}
+main.v2 .sh .sup{background:var(--ink)}main.v2 .sh .unc{background:var(--ink3)}main.v2 .sh .con{background:var(--track)}
+main.v2 .sh .go{background:linear-gradient(135deg,var(--live) 0 12%,transparent 12% 50%,var(--live) 50% 62%,transparent 62%) 0 0/6px 6px;box-shadow:inset 0 0 0 1.5px var(--live)}
+main.v2 .sh .lab{display:flex;font-size:var(--t-meta);line-height:1.35;color:var(--ink2)}
+main.v2 .sh .lab b{display:block;font-size:var(--t-body);color:var(--ink)}main.v2 .sh .lab span{flex:none;min-width:0}
+main.v2 .sh .lab em{font-style:normal;color:var(--live-ink);font-weight:600}
+main.v2 .sh svg{display:block;width:100%;height:30px}
+main.v2 .sh .lab.t{margin-bottom:4px}main.v2 .sh .lab.b{margin-top:4px}
+main.v2 .reach{display:grid;grid-template-columns:repeat(var(--n,3),minmax(0,1fr));margin-top:12px}
+main.v2 .reach .hd{padding:0 20px 12px 0;font-size:var(--t-small)}
+main.v2 .reach .hd b{display:block;font-size:var(--t-body)}
+main.v2 .reach .hd .bar{margin-top:6px;height:8px}
+main.v2 .case{grid-column:1/-1;display:grid;grid-template-columns:subgrid;border-top:1px solid var(--line);padding:12px 0 14px}
+main.v2 .case>h3{grid-column:1/-1;margin:0 0 10px;display:block;font-size:var(--t-body)}
+main.v2 .stop{position:relative;padding:20px 20px 0 0;font-size:var(--t-small);color:var(--ink2);line-height:1.45}
+main.v2 .stop b{color:var(--ink)}
+main.v2 .stop::before{content:"";position:absolute;left:0;right:0;top:5px;height:2px;background:var(--ink)}
+main.v2 .stop::after{content:"";position:absolute;left:0;top:0;width:12px;height:12px;border-radius:50%;background:var(--ink);box-shadow:0 0 0 3px var(--bg)}
+main.v2 .stop:last-child::before{display:none}
+main.v2 .stop.cut::before,main.v2 .stop.nil::before{background:var(--line)}
+main.v2 .stop.cut::after{border-radius:0;width:14px;height:14px;top:-1px;background:linear-gradient(110deg,transparent 28%,var(--live) 28% 43%,transparent 43% 57%,var(--live) 57% 72%,transparent 72%)}
+main.v2 .stop.nil::after{background:var(--bg);box-shadow:inset 0 0 0 1.5px var(--ink3),0 0 0 3px var(--bg)}
+main.v2 .why{display:block;color:var(--live-ink);font-weight:600}
+main.v2 .stop .end{display:block;font-size:var(--t-body);font-weight:600;color:var(--ink)}
+main.v2 .stop.bad .end{color:var(--over)}main.v2 .stop.bad::after{background:var(--over)}main.v2 .stop.nil .end{color:var(--ink2)}
+main.v2 .split{display:flex;gap:2px;font-size:var(--t-small);margin-top:8px;color:var(--ink2)}
+main.v2 .split>div{padding-right:16px}main.v2 .split b{display:block;color:var(--ink)}
+main.v2 .lim{display:grid;grid-template-columns:minmax(120px,auto) 1fr auto;gap:8px 12px;align-items:center;font-size:var(--t-small);margin-top:12px}
+main.v2 .lim .tr{position:relative;height:10px}
+main.v2 .lim .tr i{position:absolute;inset:0 auto 0 0;background:var(--ink);border-radius:0 var(--r-bar) var(--r-bar) 0}
+main.v2 .lim .tr::after{content:"";position:absolute;left:var(--at);top:-9px;bottom:-9px;border-left:1.5px dashed var(--ink)}
+main.v2 .lim .v{text-align:right}main.v2 .lim .tr.past i{background:var(--over)}main.v2 .lim .v.past b{color:var(--over)}
+main.v2 .big{font-size:var(--t-lead);font-weight:600;margin-top:10px}
+@media(max-width:820px){
+main.v2 .sh{grid-template-columns:1fr}main.v2 .sh>.k{margin:0 0 4px;font-weight:600}main.v2 .sh>.k:not(:first-child){margin-top:2px}main.v2 .sh .lab{font-size:var(--t-min)}
+main.v2 .reach{grid-template-columns:1fr}main.v2 .reach .hd{padding:0 0 8px;display:grid;grid-template-columns:104px 1fr;align-items:baseline}main.v2 .reach .hd .bar{grid-column:2;margin-top:4px}
+main.v2 .case{grid-template-columns:1fr;row-gap:0}
+main.v2 .stop{padding:0 0 14px 26px}main.v2 .stop:last-child{padding-bottom:0}
+main.v2 .stop::before{left:5px;right:auto;top:4px;bottom:-4px;width:2px;height:auto}
+main.v2 .stop::after{top:4px}main.v2 .stop.cut::after{top:3px;left:-1px}
+}
+main.v2 .gap-t{margin-top:10px;max-width:74ch}main.v2 section>.more+*{margin-top:10px}
 @media(max-width:760px){.topbar{padding:8px 14px}#notice{font-size:var(--t-min)}
 nav.tabs{position:fixed;inset:auto 0 0;z-index:8;display:grid;grid-template-columns:repeat(5,1fr);gap:0;padding:0 0 env(safe-area-inset-bottom);border-top:1px solid var(--line);border-bottom:0}
 nav.tabs button{min-height:52px;padding:6px 2px;border-radius:0;font-size:var(--t-meta);color:var(--ink3)}
@@ -139,10 +192,10 @@ const js = String.raw`(() => {
     ["changelog.html", "Changes"],
     ["design.html", "Design"],
   ];
-  const HTML_OK = new Set(["header","h1","h2","h3","h4","p","div","section","span","b","strong","i","u","s","time","small","br","ul","ol","li","details","summary","table","thead","tbody","tfoot","tr","th","td","button","a"]);
+  const HTML_OK = new Set(["header","h1","h2","h3","h4","p","div","section","span","b","strong","em","i","u","s","time","small","br","ul","ol","li","details","summary","table","thead","tbody","tfoot","tr","th","td","button","a"]);
   const SVG_OK = new Set(["svg","circle","path","line","polygon","text","tspan","title"]);
   const ATTR_OK = new Set(["class","id","role","aria-label","aria-pressed","aria-hidden","title","colspan","open","hidden","data-v","data-f","data-tok","data-key"]);
-  const SVG_ATTR = new Set(["class","role","aria-label","aria-hidden","viewbox","width","height","cx","cy","r","d","x","y","x1","x2","y1","y2","points","fill","stroke","stroke-width","stroke-dasharray","stroke-opacity","stroke-linejoin","text-anchor","opacity"]);
+  const SVG_ATTR = new Set(["class","role","aria-label","aria-hidden","viewbox","preserveaspectratio","width","height","cx","cy","r","d","x","y","x1","x2","y1","y2","points","fill","stroke","stroke-width","stroke-dasharray","stroke-opacity","stroke-linejoin","text-anchor","opacity"]);
   const SVG_NS = "http://www.w3.org/2000/svg";
 
   function safeStyle(raw) {
@@ -153,7 +206,7 @@ const js = String.raw`(() => {
       if (idx < 0) continue;
       const prop = part.slice(0, idx).trim().toLowerCase();
       const val = part.slice(idx + 1).trim();
-      if (/^(width|left|flex|background|opacity|margin-top|display|font-size|font-weight|padding|gap|align-items)$/.test(prop) &&
+      if (/^(width|left|flex|background|opacity|margin-top|display|font-size|font-weight|padding|gap|align-items|--at|--n)$/.test(prop) &&
           /^[a-z0-9 %.,()#_+-]+$/i.test(val)) {
         out.push(prop + ":" + val);
       }
@@ -208,7 +261,7 @@ const js = String.raw`(() => {
           const el = document.createElementNS(SVG_NS, tag);
           for (const a of n.attributes) {
             const k = a.name.toLowerCase();
-            if (SVG_ATTR.has(k)) el.setAttribute(k === "viewbox" ? "viewBox" : a.name, a.value);
+            if (SVG_ATTR.has(k)) el.setAttribute(k === "viewbox" ? "viewBox" : k === "preserveaspectratio" ? "preserveAspectRatio" : a.name, a.value);
           }
           copy(n, el, true);
           to.append(el);

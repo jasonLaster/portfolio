@@ -11,6 +11,8 @@ import sqlite3
 import time
 from zoneinfo import ZoneInfo
 
+import blocks as report_blocks
+
 HOME = os.path.expanduser("~")
 DATA = os.environ.get("PORTFOLIO_DATA") or os.environ.get("PORTFOLIO_HOME") or f"{HOME}/.portfolio"
 PT = ZoneInfo("America/Los_Angeles")
@@ -803,7 +805,7 @@ def trials_block(data, spend):
                 + f'<p class="s">{note}</p>')
     return f"<section>{out}</section>"
 
-def left_block(items, names):
+def left_block(items, names, after=(), spent=None):
     if not items:
         return '<section><h2>What is left</h2><p class="none">No milestones set.</p></section>'
     done = [m for m in items if m.get("status") == "done"]
@@ -812,7 +814,7 @@ def left_block(items, names):
     open_ms = doing + later
     unsized = [m for m in open_ms if m.get("estHoursLeft") is None]
     if not open_ms:
-        finish = "All done."
+        finish = ""
     elif unsized:
         finish = "<b>Finish date not known.</b>"
     else:
@@ -834,6 +836,14 @@ def left_block(items, names):
                 f'<ul class="rows ms">{"".join(row(m) for m in rest)}</ul></details>')
     graph = bar((("done", len(done)), ("live", len(doing)), ("", len(later))),
                 f"{len(done)} done, {len(doing)} in progress, {len(later)} not started")
+    if not open_ms:
+        cost = f" <b>${spent:,.2f}</b> spent." if spent is not None else ""
+        handed = "".join(f'<li>{glyph("idle")}<span>{E(a["text"])}</span><a class="act" href="{href(a["ws"])}">{E(a["note"])}</a></li>' for a in after)
+        handed = f'<h3>Handed on</h3><ul class="rows ms">{handed}</ul>' if handed else ""
+        list_done = "".join(f'<li title="{E(m.get("basis", ""))}">{name(m)}</li>' for m in done)
+        return (f'<section><h2>What is left <span class="m">{len(items)} milestones</span></h2>{graph}'
+                f'<p class="sum"><b>All {len(done)} done.</b>{cost}</p>{handed}'
+                f'<details class="more" data-key="done"><summary>What was done</summary><ul class="s">{list_done}</ul></details></section>')
     return (f'<section><h2>What is left <span class="m">{len(items)} milestones</span></h2>{graph}'
             f'<p class="sum"><b>{len(done)} done</b>, {len(doing)} in progress, {len(later)} not started. {finish}</p>'
             f'<ul class="rows ms">{"".join(row(m) for m in shown)}</ul>{more}</section>')
@@ -898,6 +908,25 @@ def fields_block(data):
             f'<p class="m legend"><span class="sw done"></span>before &nbsp; <span class="sw live"></span>added</p>'
             f'<p class="s">{E(data.get("note", ""))}</p>{readers}</section>')
 
+def written_changes(items, figures):
+    """Plain lines the manager wrote, newest first, in place of log lines meant for other agents."""
+    def row(c):
+        day, clock = stamp(c["at"]).split(", ")
+        return (f'<li><time class="m nw" title="{E(day)}">{E(clock.replace(" PT", ""))}</time><span class="v">{E(c["verb"])}</span>'
+                f'<span class="x">{E(fill(c["text"], figures))}</span></li>')
+    def by_day(some):
+        out, day = "", None
+        for c in some:
+            label = stamp(c["at"]).split(", ")[0]
+            if label != day:
+                out += ("</ul>" if day else "") + f'<p class="day">{E(label)}</p><ul class="rows chg nows">'
+                day = label
+            out += row(c)
+        return out + "</ul>"
+    rest = items[3:]
+    more = f'<details class="more" data-key="earlier"><summary>Earlier</summary><div>{by_day(rest)}</div></details>' if rest else ""
+    return f'<section><h2>What changed <span class="m"><a href="/changelog.html">All changes</a></span></h2>{by_day(items[:3])}{more}</section>'
+
 def has_report(ws):
     return bool(view(ws)) and bool(facts(ws))
 
@@ -960,23 +989,35 @@ def report(gov, rows, ws, mtime, env):
     older = ""
     if data.get("asOf") and figures:
         older = f'<p class="m">Summary text written {E(stamp(data["asOf"]))}. Measured figures are re-read every few minutes; reported ones are typed by a person (see the table at the end).</p>'
+    if data.get("sub"):
+        why = f'<p class="s">{E(fill(data["sub"], figures))}</p>' + why
     mine = [a for a in asks(gov, streams) if a["ws"] == ws]
-    body = [f'<div><p class="lead">{lead}</p>{why}{older}</div>', ask_list(mine, with_source=False)]
+    composed = data.get("blocks") if figures else None
+    if composed:
+        older = ""  # the header and the sources table carry the times
+    body = [f'<div><p class="lead">{lead}</p>{why}{older}</div>', ask_list(mine, with_source=False) if mine or not composed else ""]
 
     first = trials_block(trials, spend) if trials else ""
     labels = {k: fill(v, figures) for k, v in (data.get("names") or {}).items()}
-    left_html = left_block(w["items"], labels)
-    body.append(f'<div class="two">{first}{left_html}</div>' if first else left_html)
+    after = [dict(a, text=fill(a["text"], figures)) for a in data.get("after") or []]
+    left_html = left_block(w["items"], labels, after, (figures.get("cost.spent") or {}).get("value"))
+    if composed:
+        body.append(report_blocks.render(composed, figures, fill, left_html))
+    else:
+        body.append(f'<div class="two">{first}{left_html}</div>' if first else left_html)
     charts = (error_chart(errors) if errors else "") + (fields_block(fields) if fields else "")
     if charts:
         body.append(f'<div class="two">{charts}</div>')
 
-    recent = changes(ws=ws)
+    recent = [] if data.get("changes") else changes(ws=ws)
     earlier = ""
     if recent[5:15]:
         earlier = (f'<details class="more"><summary>{len(recent[5:15])} earlier changes</summary>'
                    f'<div>{change_list(recent[5:15], names, show_ws=False)}</div></details>')
-    body.append(f'<section><h2>What changed <span class="m"><a href="/changelog.html">All changes</a></span></h2>{change_list(recent[:5], names, show_ws=False)}{earlier}</section>')
+    if data.get("changes"):
+        body.append(written_changes(data["changes"], figures))
+    else:
+        body.append(f'<section><h2>What changed <span class="m"><a href="/changelog.html">All changes</a></span></h2>{change_list(recent[:5], names, show_ws=False)}{earlier}</section>')
 
     every = m.get("risks") or []
     shown = [fill(r, figures) for r in data.get("risks") or every[:3]]
