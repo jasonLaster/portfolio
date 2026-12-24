@@ -43,3 +43,17 @@ Three cases are enough: one stopped early, one stopped late, one that goes throu
 **Shift** (asks that move things between groups): today's bar over tomorrow's bar, ribbons only for what moves. `li.shift > .sh` holds `.lab.t`, `.k` + `.row`, `svg`, `.k` + `.row`, `.lab.b`. Ribbon coordinates use the total as the viewBox width, so every x is a real count. Moved parts take `.go`.
 
 **Lim** (rates): `div.lim > span, span.tr(.past) > i, span.v(.past)`. Set `--at` on `.lim` to where the limit falls and give every row the same scale. Always print the counts beside the rate. Red only past the limit.
+
+**Open** (comparison pages): two results that share a baseline, with the comparison between them missing. Not installed yet.
+```html
+<div class="side" role="group" aria-label="…">
+ <div class="hub"><span class="m">Both measured against</span><b>Baseline</b></div>
+ <svg class="fork" viewBox="0 0 100 44" preserveAspectRatio="none" aria-hidden="true"><path d="M50 4L15 40M50 4L85 40" fill="none" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke"/></svg>
+ <div class="node"><strong>0.84</strong><b>Option A</b></div><div class="open">Never compared<span class="m">what that means</span></div><div class="node"><strong>0.79</strong><b>Option B</b></div>
+ <div class="rowname">What the product says today</div><div class="v">Good</div><div class="hush">nothing</div><div class="v">Good</div>
+ <div class="rowname">With a yes (mock-up)</div><div class="v">Good</div><div class="say">The missing sentence</div><div class="v">Good</div>
+</div>
+```
+The rows reuse the three columns, so the empty middle is the finding and the filled middle is the ask. Also fits two benchmarks run against one baseline.
+
+**Sort** (backlog pages): where each group should go. `div.sort` with four cells a row: name, count, bar, reason. Bars share one scale and must add to the total in the heading; indigo marks only the proposed group.

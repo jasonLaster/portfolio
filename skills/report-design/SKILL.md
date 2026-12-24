@@ -19,7 +19,7 @@ One reader, under a minute, often on a phone. Every page shares a frame; each pa
 | Volume | How many are through? | One share bar with a key, spend under it |
 | Chain | How far can I trust the result, and where does it break? | **Reach**: three real cases on one line of steps, each cut where it stops, with the share that may be relied on above each step |
 | Limit | Are we inside the line? | Rates against a drawn limit |
-| Crossing (in trial) | What survives when a result is used somewhere new, and does the reader see it? | One real result split into the part that carries and the part that does not, up to the place the reader looks |
+| Open comparison | Two results look rankable. Are they, and does the reader know? | **Open**: a shared baseline, two results, the missing side, then what the product says there today and with a yes |
 
 Add a row when a page teaches a new shape.
 
