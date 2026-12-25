@@ -74,10 +74,10 @@ Pace work to use available weekly quota down to each provider's reserve without 
 - **Show the manager's date, not the build date.** A page rebuilt a minute ago can carry day-old facts. Each workstream header shows when its manager last wrote the report, and flags it when stale.
 - **Every workstream has an owner for its report.** Where there is no manager, you write it or assign it. Paused or closed workstreams get one final update and no further wakes.
 - **Your own summaries go stale too** (goals, facts, briefs in the portfolio files): update them when you log the change they describe.
+- **A fresh milestone file does not mean a fresh page.** Page text can come from several manager-owned files (the milestone file and a view file of headline and change list), and one can be updated without the other. On each tick compare both with the workstream's latest result, and ask the manager to rewrite whichever is behind.
 - **Stop rules over supervision:** give workstream managers explicit stop rules (e.g., error-rate thresholds on audited samples) so they halt, fix, and refine locally without waiting on you or the owner.
 
 ## Closing a workstream
-- **A fresh milestone file does not mean a fresh page.** Page text can come from several manager-owned files (the milestone file and a view file of headline and change list), and one can be updated without the other. On each tick compare both with the workstream's latest result, and ask the manager to rewrite whichever is behind.
 
 Closing is not done until its threads and group are gone from the active sidebar. In the same turn that you mark it closed:
 
