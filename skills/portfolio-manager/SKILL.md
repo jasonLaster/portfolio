@@ -77,6 +77,7 @@ Pace work to use available weekly quota down to each provider's reserve without 
 - **Stop rules over supervision:** give workstream managers explicit stop rules (e.g., error-rate thresholds on audited samples) so they halt, fix, and refine locally without waiting on you or the owner.
 
 ## Closing a workstream
+- **A fresh milestone file does not mean a fresh page.** Page text can come from several manager-owned files (the milestone file and a view file of headline and change list), and one can be updated without the other. On each tick compare both with the workstream's latest result, and ask the manager to rewrite whichever is behind.
 
 Closing is not done until its threads and group are gone from the active sidebar. In the same turn that you mark it closed:
 
