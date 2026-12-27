@@ -60,6 +60,7 @@ Pace work to use available weekly quota down to each provider's reserve without 
 - **Underusing (projected well above reserve):** add slots or shift queued work onto that provider.
 - **Prove the meter moves before relying on a quota floor.** Headless or ephemeral provider calls may leave no trace in the logs a meter reads, so it freezes while they spend. Print each reading's source and time, prefer a live provider query, and treat an unchanged figure under heavy use as broken.
 - **Reserve quota for scheduled work before approving a burn-down.** Quota that expires at a reset still has to last until the reset. List the jobs due before then that need the same provider, including the manager itself, and set a level at which bulk work stops so they can run. Recheck the rate a few minutes after a new job type starts, because an hourly average hides a sudden rise.
+- **Check what a reset will release.** Before a quota resets, list the jobs queued for that provider and the line of work each belongs to. A limit that ends at the reset also frees work from routes already dropped. Hold those with a named, reversible switch, and test the job-picking query with the switch on: an idle queue does not show that the hold works.
 - **Model sizing by role:**
   - **Strong models** plan, organize, and review.
   - **Small/cheap models** handle high-volume execution.
