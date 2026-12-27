@@ -68,6 +68,7 @@ Pace work to use available weekly quota down to each provider's reserve without 
 - **Moving threads safely:**
   - Same-provider model changes work via `t3_thread_configure` (use a restart send only if the running turn must switch immediately).
   - Cross-provider switches require an idle turn; wait between turns rather than interrupting active work.
+  - `t3_thread_send` with `mode: queue` only waits behind a running turn. On an idle thread, including one shown as `waiting` on background tasks, it starts a turn at once and spends a full context. If a note can wait, hold it until that manager next reports.
   - **Never interrupt a long-lived manager lightly.** Interrupting a manager drops its armed waits and can stall its entire workstream. If you must interrupt one, tell it in the resume brief to re-arm its waits immediately and verify on the next tick that it is actually running.
 
 **Metered services are resources too** (database bandwidth, sandboxes, APIs), not only model quota. Give each a daily figure per source and a budget. Before fanning out jobs, check what each downloads or calls when its cache is cold: uncached CI jobs and sandbox runs can exhaust a spending limit and take production down.
