@@ -55,6 +55,7 @@ Pace work to use available weekly quota down to each provider's reserve without 
 
 - **Burning too fast (projected below reserve):** shed load in order—(a) stop starting new high-volume pools on that provider, (b) slow or pause scheduled loops on it, (c) redirect non-critical long-running threads to a provider with headroom. Do not kill an active gate mid-flight unless the provider is about to hit zero.
 - **Underusing (projected well above reserve):** add slots or shift queued work onto that provider.
+- **Prove the meter moves before relying on a quota floor.** Headless or ephemeral provider calls may leave no trace in the logs a meter reads, so it freezes while they spend. Print each reading's source and time, prefer a live provider query, and treat an unchanged figure under heavy use as broken.
 - **Model sizing by role:**
   - **Strong models** plan, organize, and review.
   - **Small/cheap models** handle high-volume execution.
